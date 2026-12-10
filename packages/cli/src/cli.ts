@@ -1,6 +1,7 @@
 import { Command } from "commander";
 
 import { registerAgentCommands } from "./commands/agent.js";
+import { registerDeviceCommands } from "./commands/device.js";
 import { registerDoctorCommand } from "./commands/doctor.js";
 import { EngineeringExit, registerEngineeringCommands } from "./commands/engineering.js";
 import { registerInitCommand } from "./commands/init.js";
@@ -27,6 +28,7 @@ export function buildProgram(deps: CliDeps): Command {
   registerEngineeringCommands(program, deps);
   registerRepoCommands(program, deps);
   registerAgentCommands(program, deps);
+  registerDeviceCommands(program, deps);
   registerTaskCommands(program, deps);
   registerLockCommands(program, deps);
   registerMsgCommands(program, deps);
