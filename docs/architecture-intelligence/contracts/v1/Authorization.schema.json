@@ -1,0 +1,57 @@
+{
+  "$ref": "#/definitions/Authorization",
+  "definitions": {
+    "Authorization": {
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "const": "gitamesh-architecture-authorization/1"
+        },
+        "contract_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "input_snapshot": {
+          "$ref": "#/definitions/Authorization/properties/contract_id"
+        },
+        "expected_revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "authority": {
+          "type": "string",
+          "enum": [
+            "owner",
+            "adc"
+          ]
+        },
+        "decision_ref": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 2000
+        },
+        "expires_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "allow_remote": {
+          "type": "boolean",
+          "const": false
+        }
+      },
+      "required": [
+        "protocol",
+        "contract_id",
+        "input_snapshot",
+        "expected_revision",
+        "authority",
+        "decision_ref",
+        "expires_at",
+        "allow_remote"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

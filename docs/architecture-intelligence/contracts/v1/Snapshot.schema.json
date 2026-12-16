@@ -1,0 +1,338 @@
+{
+  "$ref": "#/definitions/Snapshot",
+  "definitions": {
+    "Snapshot": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "number",
+          "const": 1
+        },
+        "snapshot_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "repository_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "working_tree_fingerprint": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/Snapshot/properties/snapshot_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "analyzer_version": {
+          "type": "string",
+          "const": "archintel/1"
+        },
+        "configuration_digest": {
+          "$ref": "#/definitions/Snapshot/properties/snapshot_id"
+        },
+        "evidence_digest": {
+          "$ref": "#/definitions/Snapshot/properties/snapshot_id"
+        },
+        "execution": {
+          "type": "object",
+          "properties": {
+            "repository_id": {
+              "$ref": "#/definitions/Snapshot/properties/repository_id"
+            },
+            "revision": {
+              "$ref": "#/definitions/Snapshot/properties/revision"
+            },
+            "task_id": {
+              "$ref": "#/definitions/Snapshot/properties/repository_id"
+            },
+            "execution_id": {
+              "$ref": "#/definitions/Snapshot/properties/repository_id"
+            },
+            "attempt_id": {
+              "$ref": "#/definitions/Snapshot/properties/repository_id"
+            },
+            "workspace_session_id": {
+              "$ref": "#/definitions/Snapshot/properties/repository_id"
+            },
+            "agent_id": {
+              "$ref": "#/definitions/Snapshot/properties/repository_id"
+            },
+            "fencing_token": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parent_execution_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Snapshot/properties/repository_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repository_id",
+            "revision",
+            "task_id",
+            "execution_id",
+            "attempt_id",
+            "workspace_session_id",
+            "agent_id",
+            "fencing_token",
+            "parent_execution_id"
+          ],
+          "additionalProperties": false
+        },
+        "generated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "component_id": {
+                "$ref": "#/definitions/Snapshot/properties/repository_id"
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 1024
+                },
+                "maxItems": 1000
+              }
+            },
+            "required": [
+              "component_id",
+              "paths"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        },
+        "dependencies": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "$ref": "#/definitions/Snapshot/properties/components/items/properties/paths/items"
+              },
+              "to": {
+                "$ref": "#/definitions/Snapshot/properties/components/items/properties/paths/items"
+              },
+              "line": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "import",
+                  "require",
+                  "python-import"
+                ]
+              }
+            },
+            "required": [
+              "from",
+              "to",
+              "line",
+              "kind"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 10000
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "schema_version": {
+                "type": "number",
+                "const": 1
+              },
+              "finding_id": {
+                "$ref": "#/definitions/Snapshot/properties/snapshot_id"
+              },
+              "repository_id": {
+                "$ref": "#/definitions/Snapshot/properties/repository_id"
+              },
+              "rule_id": {
+                "$ref": "#/definitions/Snapshot/properties/repository_id"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "advisory",
+                  "warning",
+                  "error"
+                ]
+              },
+              "title": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1000
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/Snapshot/properties/components/items/properties/paths/items"
+                },
+                "minItems": 1,
+                "maxItems": 100
+              },
+              "components": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/Snapshot/properties/repository_id"
+                },
+                "maxItems": 100
+              },
+              "evidence": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "path": {
+                      "$ref": "#/definitions/Snapshot/properties/components/items/properties/paths/items"
+                    },
+                    "line": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "end_line": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "digest": {
+                      "$ref": "#/definitions/Snapshot/properties/snapshot_id"
+                    }
+                  },
+                  "required": [
+                    "path",
+                    "line",
+                    "end_line",
+                    "digest"
+                  ],
+                  "additionalProperties": false
+                },
+                "minItems": 1,
+                "maxItems": 100
+              }
+            },
+            "required": [
+              "schema_version",
+              "finding_id",
+              "repository_id",
+              "rule_id",
+              "severity",
+              "title",
+              "paths",
+              "components",
+              "evidence"
+            ],
+            "additionalProperties": false
+          },
+          "maxItems": 1000
+        },
+        "sources": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Snapshot/properties/findings/items/properties/evidence/items"
+          },
+          "maxItems": 1000
+        },
+        "coverage": {
+          "type": "object",
+          "properties": {
+            "captured_files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "omitted_files": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "limitations": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxLength": 1000
+              },
+              "maxItems": 20
+            }
+          },
+          "required": [
+            "captured_files",
+            "omitted_files",
+            "limitations"
+          ],
+          "additionalProperties": false
+        },
+        "archify": {
+          "type": "object",
+          "properties": {
+            "status": {
+              "type": "string",
+              "enum": [
+                "not-run",
+                "passed",
+                "failed"
+              ]
+            },
+            "receipt_digest": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/Snapshot/properties/snapshot_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "status",
+            "receipt_digest"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "snapshot_id",
+        "repository_id",
+        "revision",
+        "working_tree_fingerprint",
+        "analyzer_version",
+        "configuration_digest",
+        "evidence_digest",
+        "execution",
+        "generated_at",
+        "components",
+        "dependencies",
+        "findings",
+        "sources",
+        "coverage",
+        "archify"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}
