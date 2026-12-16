@@ -1,3 +1,8 @@
+import {
+  ArchitectureSnapshot,
+  ArchitectureProposal,
+  ArchitectureVerificationReceipt,
+} from "./architecture.js";
 import { writeFileSync, mkdirSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,6 +28,9 @@ const outDir = join(__dirname, "..", "schemas");
 mkdirSync(outDir, { recursive: true });
 
 const targets: Array<[string, unknown]> = [
+  ["ArchitectureSnapshot", ArchitectureSnapshot],
+  ["ArchitectureProposal", ArchitectureProposal],
+  ["ArchitectureVerificationReceipt", ArchitectureVerificationReceipt],
   ["EventEnvelope", EventEnvelopeSchema],
   ["Task", TaskSchema],
   ["Agent", AgentSchema],

@@ -1,0 +1,111 @@
+{
+  "$ref": "#/definitions/ArchitectureVerificationReceipt",
+  "definitions": {
+    "ArchitectureVerificationReceipt": {
+      "type": "object",
+      "properties": {
+        "schema": {
+          "type": "string",
+          "const": "gitamesh-architecture/1"
+        },
+        "repositoryId": {
+          "type": "string",
+          "minLength": 1
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "inputSnapshot": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "verifiedSnapshot": {
+          "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/inputSnapshot"
+        },
+        "taskId": {
+          "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+        },
+        "attemptId": {
+          "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+        },
+        "parentAttemptId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "agentId": {
+          "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+        },
+        "workspaceSessionId": {
+          "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+        },
+        "contractDigest": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/inputSnapshot"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "resolvedFindingIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+          }
+        },
+        "remainingFindingIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+          }
+        },
+        "reopenedFindingIds": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/ArchitectureVerificationReceipt/properties/repositoryId"
+          }
+        },
+        "verdict": {
+          "type": "string",
+          "enum": [
+            "verified",
+            "unresolved",
+            "failed"
+          ]
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schema",
+        "repositoryId",
+        "revision",
+        "inputSnapshot",
+        "verifiedSnapshot",
+        "taskId",
+        "attemptId",
+        "parentAttemptId",
+        "agentId",
+        "workspaceSessionId",
+        "contractDigest",
+        "resolvedFindingIds",
+        "remainingFindingIds",
+        "reopenedFindingIds",
+        "verdict",
+        "completedAt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

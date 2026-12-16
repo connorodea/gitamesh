@@ -1,0 +1,207 @@
+{
+  "$ref": "#/definitions/ArchitectureSnapshot",
+  "definitions": {
+    "ArchitectureSnapshot": {
+      "type": "object",
+      "properties": {
+        "analyzer": {
+          "type": "string",
+          "minLength": 1
+        },
+        "configDigest": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "evidenceDigest": {
+          "$ref": "#/definitions/ArchitectureSnapshot/properties/configDigest"
+        },
+        "files": {
+          "type": "object",
+          "additionalProperties": {
+            "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+          },
+          "propertyNames": {
+            "minLength": 1
+          }
+        },
+        "edges": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "from": {
+                "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+              },
+              "to": {
+                "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+              }
+            },
+            "required": [
+              "from",
+              "to"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "findings": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+              },
+              "code": {
+                "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warning",
+                  "error"
+                ]
+              },
+              "paths": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+                }
+              },
+              "components": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+                }
+              },
+              "evidenceDigest": {
+                "$ref": "#/definitions/ArchitectureSnapshot/properties/configDigest"
+              },
+              "symbols": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+                }
+              },
+              "interfaces": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+                }
+              },
+              "subsystems": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+                }
+              },
+              "schemas": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+                }
+              },
+              "boundaries": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "code",
+              "severity",
+              "paths",
+              "components",
+              "evidenceDigest"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "schema": {
+          "type": "string",
+          "const": "gitamesh-architecture/1"
+        },
+        "repositoryId": {
+          "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+        },
+        "revision": {
+          "type": "string",
+          "pattern": "^(?:[a-f0-9]{40}|[a-f0-9]{64})$"
+        },
+        "fingerprint": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArchitectureSnapshot/properties/configDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "artifactDigest": {
+          "$ref": "#/definitions/ArchitectureSnapshot/properties/configDigest"
+        },
+        "taskId": {
+          "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+        },
+        "attemptId": {
+          "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+        },
+        "agentId": {
+          "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+        },
+        "workspaceSessionId": {
+          "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+        },
+        "parentAttemptId": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArchitectureSnapshot/properties/analyzer"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "inputSnapshot": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ArchitectureSnapshot/properties/configDigest"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "completedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "analyzer",
+        "configDigest",
+        "evidenceDigest",
+        "files",
+        "edges",
+        "findings",
+        "schema",
+        "repositoryId",
+        "revision",
+        "fingerprint",
+        "artifactDigest",
+        "taskId",
+        "attemptId",
+        "agentId",
+        "workspaceSessionId",
+        "parentAttemptId",
+        "inputSnapshot",
+        "completedAt"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}
