@@ -229,6 +229,14 @@ export class GitameshClient {
     return this.request("POST", `/v1/claims/${encodeURIComponent(claimId)}/release`);
   }
 
+  architectureRead(repositoryId?: string): Promise<any> {
+    return this.request("GET", `/v1/architecture${repositoryId ? `/${encodeURIComponent(repositoryId)}` : ""}`);
+  }
+
+  architectureWrite(repositoryId: string, operation: string, body: unknown, signal?: AbortSignal): Promise<any> {
+    return this.request("POST", `/v1/architecture/${encodeURIComponent(repositoryId)}/${operation}`, { body, signal });
+  }
+
   // --- internals -------------------------------------------------------------
 
   private buildUrl(path: string, query?: ListQuery): string {
@@ -246,7 +254,7 @@ export class GitameshClient {
   private async request<T>(
     method: "GET" | "POST" | "PATCH",
     path: string,
-    opts: { body?: unknown; query?: ListQuery; auth?: boolean } = {},
+    opts: { body?: unknown; query?: ListQuery; auth?: boolean; signal?: AbortSignal } = {},
   ): Promise<T> {
     const { body, query, auth = true } = opts;
     const url = this.buildUrl(path, query);
@@ -264,6 +272,7 @@ export class GitameshClient {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...(opts.signal ? { signal: opts.signal } : {}),
       });
     } catch (error) {
       throw new GitameshClientError({

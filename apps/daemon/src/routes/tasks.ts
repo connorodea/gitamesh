@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { ArchitectureAdapter } from "@gitamesh/archintel";
 import type { FastifyInstance } from "fastify";
 import type { Task, TaskAttempt, TaskNote, TaskRevision } from "@gitamesh/protocol";
 import { TASK_UPDATABLE_FIELDS } from "@gitamesh/protocol";
@@ -575,6 +576,8 @@ export function registerTaskRoutes(
         });
       }
       try {
+        const attempt = storage.getAttempt(parsed.data.attemptId);
+        if (attempt) new ArchitectureAdapter(storage).assertTaskCompletion(attempt.task_id);
         const result = engine.completeAttempt(parsed.data);
         if (!result.replayed) broadcaster.notifyNew();
         return result;

@@ -14,6 +14,7 @@ import { registerMessageRoutes } from "./routes/messages.js";
 import { registerLockRoutes } from "./routes/locks.js";
 import { registerRepositoryRoutes } from "./routes/repositories.js";
 import { registerOrchestrationRoutes } from "./routes/orchestration.js";
+import { registerArchitectureRoutes } from "./routes/architecture.js";
 import type { UnregisteredRepositoryPolicy } from "./collab.js";
 
 export interface BuildServerOptions {
@@ -110,6 +111,7 @@ export function buildServer(options: BuildServerOptions): BuiltServer {
     registerLockRoutes(app, storage, broadcaster, rateLimiter, repositoryPolicy);
     registerRepositoryRoutes(app, storage, broadcaster, rateLimiter);
     registerOrchestrationRoutes(app, storage, engine, broadcaster, rateLimiter);
+    registerArchitectureRoutes(app, storage, broadcaster, rateLimiter);
   });
 
   const sweepExpiredLeases = () => {

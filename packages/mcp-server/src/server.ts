@@ -1,6 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { DaemonClient } from "./internal-client.js";
+import { registerArchitectureTools } from "./tools/architecture.js";
 import { LoopMemClient } from "./loopmem-client.js";
 import {
   MemoryInitInputSchema, handleMemoryInit,
@@ -454,5 +455,6 @@ export function createMcpServer(config: GitameshMcpConfig): McpServer {
     async (input) => toCallToolResult(await handleMemoryContext(input, memoryClient)),
   );
 
+  registerArchitectureTools(server, client);
   return server;
 }
