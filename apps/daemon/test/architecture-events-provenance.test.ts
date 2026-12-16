@@ -54,7 +54,7 @@ describe("Phase 5: architecture events, provenance, replay safety, and SDK integ
       created_at: storage.now(),
       metadata: {},
     });
-    for (const id of ["author-1", "verifier-2"]) {
+    for (const id of ["author-1", "verifier-2", "verifier-3"]) {
       storage.saveAgent({
         agent_id: id,
         namespace_id: "default",
@@ -166,13 +166,11 @@ describe("Phase 5: architecture events, provenance, replay safety, and SDK integ
           evidenceDigest: "c".repeat(64),
         }],
       };
-      // Use a third agent or original author? Author cannot verify verifier-2's snapshot; verifier-2 != author-1,
-      // so author-1 IS distinct from verifier-2 who authored the previous snapshot!
       const v2 = await sdk.architectureWrite<{
         receipt: { reopenedFindingIds: string[] };
       }>("verify", {
         repo: "alpha",
-        agentId: "author-1",
+        agentId: "verifier-2",
         workspaceSessionId: "ws-reverify",
       });
       expect(v2.result.receipt.reopenedFindingIds).toEqual(["ARC-0001"]);
@@ -227,6 +225,21 @@ describe("Phase 5: architecture events, provenance, replay safety, and SDK integ
       }>("lineage", { repo: "alpha", snapshot: v1.result.snapshot.artifactDigest });
       expect(lineage.result.attempt.agent_id).toBe("verifier-2");
       expect(lineage.result.parentAttempt?.attempt_id).toBe(a2.result.snapshot.attemptId);
+
+      // Same-revision independent verification keeps distinct attempt lineage even when content digest matches.
+      const vSame = await sdk.architectureWrite<{
+        snapshot: { artifactDigest: string; attemptId: string; parentAttemptId: string | null };
+      }>("verify", {
+        repo: "alpha",
+        agentId: "verifier-3",
+        workspaceSessionId: "ws-verify-same",
+      });
+      const sameLineage = await sdk.architectureRead<{
+        parentAttempt: { attempt_id: string } | null;
+        attempt: { attempt_id: string };
+      }>("lineage", { repo: "alpha", attemptId: vSame.result.snapshot.attemptId });
+      expect(sameLineage.result.attempt.attempt_id).toBe(vSame.result.snapshot.attemptId);
+      expect(sameLineage.result.parentAttempt?.attempt_id).toBe(vSame.result.snapshot.parentAttemptId);
     } finally {
       unsubscribe();
       await built.app.close();

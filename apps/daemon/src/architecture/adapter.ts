@@ -81,6 +81,7 @@ export interface ProjectedArchitecture {
  */
 export function project(events: readonly EventEnvelope[]): ProjectedArchitecture {
   const seenEventIds = new Set<string>();
+  const snapshotsByKey = new Map<string, ArchitectureSnapshot>();
   const snapshotsByDigest = new Map<string, ArchitectureSnapshot>();
   const snapshots: ArchitectureSnapshot[] = [];
   const staleSet = new Set<string>();
@@ -109,11 +110,13 @@ export function project(events: readonly EventEnvelope[]): ProjectedArchitecture
         const parsed = ArchitectureSnapshot.safeParse(payload.snapshot);
         if (!parsed.success) break;
         const snap = parsed.data;
-        if (!snapshotsByDigest.has(snap.artifactDigest)) {
-          snapshotsByDigest.set(snap.artifactDigest, snap);
+        const key = `${snap.artifactDigest}:${snap.attemptId}`;
+        if (!snapshotsByKey.has(key)) {
+          snapshotsByKey.set(key, snap);
           snapshots.push(snap);
         }
-        latest = snapshotsByDigest.get(snap.artifactDigest)!;
+        snapshotsByDigest.set(snap.artifactDigest, snapshotsByKey.get(key)!);
+        latest = snapshotsByKey.get(key)!;
         for (const f of snap.findings) {
           if (!lifecycle[f.id] || lifecycle[f.id] === "DISCOVERED") {
             lifecycle[f.id] = "DIAGNOSED";
@@ -196,7 +199,9 @@ export function project(events: readonly EventEnvelope[]): ProjectedArchitecture
           receipts.push(receipt);
         }
         if (receipt.verdict === "verified") {
-          const verifiedSnap = snapshotsByDigest.get(receipt.verifiedSnapshot);
+          const verifiedSnap =
+            snapshotsByKey.get(`${receipt.verifiedSnapshot}:${receipt.attemptId}`) ??
+            snapshotsByDigest.get(receipt.verifiedSnapshot);
           if (verifiedSnap) baseline = verifiedSnap;
         }
         for (const id of receipt.resolvedFindingIds) {
@@ -638,12 +643,18 @@ export class ArchitectureAdapter {
 
       case "lineage": {
         let snap: ArchitectureSnapshot | null = null;
-        if (req.snapshot) {
-          snap = state.snapshots.find((s) => s.artifactDigest === req.snapshot) ?? null;
-        } else if (req.attemptId) {
+        if (req.attemptId) {
           snap = state.snapshots.find((s) => s.attemptId === req.attemptId) ?? null;
         } else if (req.taskId) {
           snap = state.snapshots.find((s) => s.taskId === req.taskId) ?? null;
+        } else if (req.snapshot) {
+          // Prefer the most recent execution producing this artifact digest.
+          for (let i = state.snapshots.length - 1; i >= 0; i -= 1) {
+            if (state.snapshots[i]!.artifactDigest === req.snapshot) {
+              snap = state.snapshots[i]!;
+              break;
+            }
+          }
         } else {
           snap = state.latest;
         }
@@ -1190,12 +1201,18 @@ export class ArchitectureAdapter {
     }
 
     const actor = this.requireActor(req);
-    if (actor.agentId === prevSnap.agentId) {
+    const rootAuthorId = prevSnap.parentAttemptId
+      ? this.storage.getAttempt(prevSnap.parentAttemptId)?.agent_id ?? prevSnap.agentId
+      : prevSnap.agentId;
+    if (
+      actor.agentId === rootAuthorId ||
+      (prevSnap.revision === revision && actor.agentId === prevSnap.agentId)
+    ) {
       throw archError(
         "independent-verification-required",
         "Independent verifier required",
         403,
-        `Agent "${actor.agentId}" authored snapshot ${prevSnap.artifactDigest}; independent verification must be performed by a different agent.`,
+        `Agent "${actor.agentId}" cannot independently verify snapshot ${prevSnap.artifactDigest}; independent verification must be performed by a different agent from the author.`,
       );
     }
 
