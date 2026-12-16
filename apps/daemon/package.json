@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
+    },
+    "./server": {
+      "types": "./dist/server.d.ts",
+      "default": "./dist/server.js"
     }
   },
   "scripts": {
@@ -24,6 +28,7 @@
   "dependencies": {
     "@fastify/websocket": "^11.0.2",
     "@gitamesh/core": "workspace:*",
+    "@gitamesh/git-adapter": "workspace:*",
     "@gitamesh/protocol": "workspace:*",
     "@gitamesh/storage-postgres": "workspace:*",
     "@gitamesh/storage-sqlite": "workspace:*",

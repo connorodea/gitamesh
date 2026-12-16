@@ -8,6 +8,7 @@ import { HeroIntro } from "@/components/HeroIntro";
 import { ProblemCard } from "@/components/ProblemCard";
 import { PrimitiveCard } from "@/components/PrimitiveCard";
 import { TerminalBlock } from "@/components/TerminalBlock";
+import { AgentMenuBarMonitor } from "@/components/AgentMenuBarMonitor";
 import { NavLink } from "@/components/NavLink";
 
 const PROBLEMS = [
@@ -83,6 +84,7 @@ export default function Home() {
           <div className="flex items-center gap-5 text-sm text-fg-muted sm:gap-8">
             <NavLink href="#problem">Problem</NavLink>
             <NavLink href="#how-it-works">How it works</NavLink>
+            <NavLink href="#menubar-monitor">Menu Bar</NavLink>
             <NavLink href="#quickstart">Quickstart</NavLink>
             <a
               className="focus-ring flex shrink-0 items-center gap-1.5 rounded-full border border-line px-3.5 py-1.5 text-fg transition-colors duration-300 hover:border-mesh/60 hover:text-mesh"
@@ -184,6 +186,32 @@ export default function Home() {
               </a>
               .
             </p>
+          </div>
+        </section>
+
+        {/* MACOS MENU BAR AGENT MONITOR */}
+        <section id="menubar-monitor" className="relative py-28 sm:py-36">
+          <div className="mx-auto max-w-6xl px-6">
+            <Reveal className="relative z-30 max-w-3xl">
+              <Eyebrow>macOS Menu Bar Monitor</Eyebrow>
+              <p className="mt-5 text-balance text-[clamp(1.9rem,4.2vw,3.25rem)] font-semibold leading-[1.05] tracking-[-0.03em] text-fg">
+                Live agent-to-agent comms in your macOS status bar.
+              </p>
+              <p className="mt-6 text-[17px] leading-relaxed text-fg-muted">
+                Monitor every agent message, broadcast, task lease, and advisory
+                path lock in real time from a native macOS{" "}
+                <code className="font-mono text-fg">MenuBarExtra</code> item or
+                the interactive web dashboard — complete with{" "}
+                <kbd className="rounded border border-white/15 bg-white/5 px-1.5 py-0.5 font-mono text-xs text-fg">
+                  Shift+Tab
+                </kbd>{" "}
+                <span className="text-[#e07a3c]">Full access</span> mode
+                toggling.
+              </p>
+            </Reveal>
+            <Reveal className="relative z-30 mt-12">
+              <AgentMenuBarMonitor />
+            </Reveal>
           </div>
         </section>
       </main>

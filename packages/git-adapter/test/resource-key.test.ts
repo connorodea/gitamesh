@@ -3,7 +3,13 @@ import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { GitameshError } from "@gitamesh/protocol";
-import { resolveAndValidateResourceKey } from "../src/resource-key.js";
+import {
+  resolveAndValidateResourceKey,
+  resolveCanonicalResourceKey,
+} from "../src/resource-key.js";
+import { assessMergeConflict } from "../src/merge-assessment.js";
+import { isBaseShaStale } from "../src/staleness.js";
+import { getChangedPaths } from "../src/diff.js";
 import { commitAll, createTempRepo, removeTempRepo, writeFile } from "./support/temp-repo.js";
 
 describe("resolveAndValidateResourceKey", () => {
@@ -68,5 +74,51 @@ describe("resolveAndValidateResourceKey", () => {
     await expect(
       resolveAndValidateResourceKey(repoDir, "src/escape2/not-created-yet.txt"),
     ).rejects.toBeInstanceOf(GitameshError);
+  });
+
+  it("rejects a DANGLING leaf symlink whose non-existent target escapes the repo root", async () => {
+    await fs.symlink(
+      path.join(outsideDir, "dangling-does-not-exist.txt"),
+      path.join(repoDir, "src", "dangling-leaf.txt"),
+    );
+
+    await expect(
+      resolveAndValidateResourceKey(repoDir, "src/dangling-leaf.txt"),
+    ).rejects.toBeInstanceOf(GitameshError);
+  });
+
+  it("rejects a DANGLING intermediate symlink directory whose non-existent target escapes the repo root", async () => {
+    await fs.symlink(
+      path.join(outsideDir, "missing-outside-subdir"),
+      path.join(repoDir, "src", "dangling-dir"),
+      "dir",
+    );
+
+    await expect(
+      resolveAndValidateResourceKey(repoDir, "src/dangling-dir/nested.txt"),
+    ).rejects.toBeInstanceOf(GitameshError);
+  });
+
+  it("resolveCanonicalResourceKey resolves in-repo symlink aliases to physical repo-relative paths", async () => {
+    await fs.mkdir(path.join(repoDir, "real-dir"));
+    await fs.writeFile(path.join(repoDir, "real-dir", "inner.txt"), "ok\n");
+    await fs.symlink(
+      path.join(repoDir, "real-dir"),
+      path.join(repoDir, "link-dir"),
+      "dir",
+    );
+
+    const physical = await resolveCanonicalResourceKey(repoDir, "link-dir/inner.txt");
+    expect(physical).toBe("real-dir/inner.txt");
+  });
+
+  it("rejects leading-dash option injection in git refs across diff, staleness, and merge-assessment", async () => {
+    await expect(assessMergeConflict(repoDir, "--output=/tmp/pwn", "main")).rejects.toThrow(
+      /must not start with "-"/,
+    );
+    await expect(isBaseShaStale(repoDir, "-n", "main")).rejects.toThrow(/must not start with "-"/);
+    await expect(getChangedPaths(repoDir, "HEAD", "--stat")).rejects.toThrow(
+      /must not start with "-"/,
+    );
   });
 });

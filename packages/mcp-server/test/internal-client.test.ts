@@ -1,5 +1,9 @@
+import * as fs from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { describe, expect, it } from "vitest";
 import { DaemonClient } from "../src/internal-client.js";
+import { trySqliteFallbackFetch } from "../src/sqlite-fallback.js";
 import { createFakeFetch } from "./support/fake-fetch.js";
 
 describe("DaemonClient", () => {
@@ -81,4 +85,25 @@ describe("DaemonClient", () => {
     expect(url.searchParams.get("repositoryId")).toBe("repo_1");
     expect(url.searchParams.has("status")).toBe(false);
   });
+
+  it("falls back to direct SQLite execution when trySqliteFallbackFetch is invoked with a real DB file", async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "gitamesh-mcp-sqlite-fallback-"));
+    const dbFile = path.join(tmpDir, "fallback.db");
+    fs.writeFileSync(dbFile, "");
+    const prevDb = process.env.GITAMESH_DB_PATH;
+    process.env.GITAMESH_DB_PATH = dbFile;
+    try {
+      const res = await trySqliteFallbackFetch("http://127.0.0.1:8787/healthz", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+      });
+      expect(res).not.toBeNull();
+      expect(res?.status).toBe(200);
+      expect(await res?.json()).toEqual({ status: "ok" });
+    } finally {
+      if (prevDb === undefined) delete process.env.GITAMESH_DB_PATH;
+      else process.env.GITAMESH_DB_PATH = prevDb;
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  }, 20_000);
 });

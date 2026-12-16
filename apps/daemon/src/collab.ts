@@ -119,11 +119,15 @@ export function emitEvent(
       >
     >,
 ): void {
+  const resolvedNamespaceId =
+    event.repository_id && event.namespace_id === event.repository_id
+      ? (storage.getRepository(event.repository_id)?.namespace_id ?? "default")
+      : event.namespace_id;
   storage.appendEvent({
     schema_version: 1,
     event_type: event.event_type,
     occurred_at: storage.now(),
-    namespace_id: event.namespace_id,
+    namespace_id: resolvedNamespaceId,
     repository_id: event.repository_id ?? null,
     workflow_id: event.workflow_id ?? null,
     task_id: event.task_id ?? null,

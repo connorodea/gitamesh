@@ -174,6 +174,40 @@ describe("invariant #8: a stale fencing token is rejected by heartbeat/complete/
       }),
     ).toThrow(GitameshError);
   });
+
+  it("an expired attempt (not yet superseded) is rejected with 409 stale-token by complete and fail, matching heartbeat", () => {
+    const { engine, storage } = setup();
+    const task = buildTask();
+    storage.saveTask(task);
+
+    const claim = engine.claimTask({
+      taskId: task.task_id,
+      agentId: "agent-a",
+      workspaceSessionId: "ws-a",
+      requiredResources: [],
+    });
+    const attemptId = claim.attempt.attempt_id;
+    const attempt = storage.getAttempt(attemptId)!;
+    storage.saveAttempt({ ...attempt, expires_at: "1999-01-01T00:00:00.000Z" });
+    engine.expireStaleLeases("2000-01-01T00:00:00.000Z");
+
+    const statusOf = (fn: () => unknown): number | undefined => {
+      try {
+        fn();
+        return undefined;
+      } catch (err) {
+        return (err as GitameshError).status;
+      }
+    };
+
+    expect(statusOf(() => engine.heartbeatAttempt({ attemptId, fencingToken: claim.fencingToken }))).toBe(409);
+    expect(statusOf(() => engine.completeAttempt({ attemptId, fencingToken: claim.fencingToken }))).toBe(409);
+    expect(
+      statusOf(() =>
+        engine.failAttempt({ attemptId, fencingToken: claim.fencingToken, error: "late" }),
+      ),
+    ).toBe(409);
+  });
 });
 
 describe("invariant #9: heartbeat renewal is atomic across an attempt's resource claims", () => {
@@ -458,6 +492,131 @@ describe("failAttempt requeues the task (below retry limit)", () => {
         expect(result.task.status).toBe("queued");
       } else {
         expect(result.task.status).toBe("failed");
+      }
+    }
+  });
+});
+
+describe("claimTask agent availability and required_capabilities enforcement", () => {
+  it("rejects draining, offline, or revoked agents with agent-not-available", () => {
+    const { engine, storage } = setup();
+    const task = buildTask();
+    storage.saveTask(task);
+
+    for (const status of ["draining", "offline", "revoked"] as const) {
+      storage.saveAgent({
+        agent_id: `agent_${status}`,
+        namespace_id: "default",
+        display_name: status,
+        runtime: "claude-code",
+        version: "1.0.0",
+        capabilities: [],
+        status,
+        last_heartbeat_at: null,
+        metadata: {},
+      });
+
+      let caught: unknown;
+      try {
+        engine.claimTask({
+          taskId: task.task_id,
+          agentId: `agent_${status}`,
+          workspaceSessionId: "ws-1",
+          requiredResources: [],
+        });
+      } catch (err) {
+        caught = err;
+      }
+      expect(caught).toBeInstanceOf(GitameshError);
+      expect((caught as GitameshError).type).toContain("agent-not-available");
+    }
+  });
+
+  it("rejects agents lacking task.required_capabilities and accepts matching agents", () => {
+    const { engine, storage } = setup();
+    const task = buildTask({ required_capabilities: ["typescript", "postgres"] });
+    storage.saveTask(task);
+
+    storage.saveAgent({
+      agent_id: "agent_partial",
+      namespace_id: "default",
+      display_name: "Partial",
+      runtime: "claude-code",
+      version: "1.0.0",
+      capabilities: ["typescript"],
+      status: "online",
+      last_heartbeat_at: null,
+      metadata: {},
+    });
+    storage.saveAgent({
+      agent_id: "agent_qualified",
+      namespace_id: "default",
+      display_name: "Qualified",
+      runtime: "claude-code",
+      version: "1.0.0",
+      capabilities: ["typescript", "postgres", "docker"],
+      status: "online",
+      last_heartbeat_at: null,
+      metadata: {},
+    });
+
+    let caught: unknown;
+    try {
+      engine.claimTask({
+        taskId: task.task_id,
+        agentId: "agent_partial",
+        workspaceSessionId: "ws-1",
+        requiredResources: [],
+      });
+    } catch (err) {
+      caught = err;
+    }
+    expect(caught).toBeInstanceOf(GitameshError);
+    expect((caught as GitameshError).type).toContain("agent-missing-capabilities");
+    expect((caught as GitameshError).extensions?.missing_capabilities).toEqual(["postgres"]);
+
+    const claimed = engine.claimTask({
+      taskId: task.task_id,
+      agentId: "agent_qualified",
+      workspaceSessionId: "ws-2",
+      requiredResources: [],
+    });
+    expect(claimed.attempt.agent_id).toBe("agent_qualified");
+  });
+});
+
+describe("expireStaleLeases retry ceiling and fan-in escalation", () => {
+  it("escalates task to failed after maxAttempts lease expirations and dead-letters dependents", () => {
+    const { engine, storage } = setup();
+    const upstream = buildTask({ task_id: "task_upstream" });
+    const downstream = buildTask({
+      task_id: "task_downstream",
+      dependencies: ["task_upstream"],
+      join_policy: "all",
+    });
+    storage.saveTask(upstream);
+    storage.saveTask(downstream);
+
+    for (let i = 0; i < 3; i += 1) {
+      const claim = engine.claimTask({
+        taskId: upstream.task_id,
+        agentId: `agent_${i}`,
+        workspaceSessionId: `ws_${i}`,
+        requiredResources: [],
+      });
+      const attempt = storage.getAttempt(claim.attempt.attempt_id)!;
+      storage.saveAttempt({ ...attempt, expires_at: "1999-01-01T00:00:00.000Z" });
+      const res = engine.expireStaleLeases("2000-01-01T00:00:00.000Z", { maxAttempts: 3 });
+
+      if (i < 2) {
+        expect(res.requeuedTaskIds).toContain(upstream.task_id);
+        expect(res.failedTaskIds).toHaveLength(0);
+        expect(storage.getTask(upstream.task_id)?.status).toBe("queued");
+        expect(storage.getTask(downstream.task_id)?.status).toBe("pending");
+      } else {
+        expect(res.failedTaskIds).toContain(upstream.task_id);
+        expect(storage.getTask(upstream.task_id)?.status).toBe("failed");
+        expect(storage.getTask(downstream.task_id)?.status).toBe("dead_letter");
       }
     }
   });

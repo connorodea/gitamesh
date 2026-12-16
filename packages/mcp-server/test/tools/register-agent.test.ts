@@ -23,6 +23,7 @@ describe("gitamesh_register_agent", () => {
       displayName: "claude-code-1",
       runtime: "claude-code",
       capabilities: ["typescript"],
+      accessMode: "full_access",
     });
     const result = await handleRegisterAgent(input, client);
     const parsed = RegisterAgentOutputSchema.parse(result);
@@ -35,6 +36,7 @@ describe("gitamesh_register_agent", () => {
     expect(calls[0]?.body).toMatchObject({
       display_name: "claude-code-1",
       runtime: "claude-code",
+      access_mode: "full_access",
       metadata: { requested_agent_id: "my-hint" },
     });
   });

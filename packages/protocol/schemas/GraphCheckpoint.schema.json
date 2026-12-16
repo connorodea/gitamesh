@@ -1,0 +1,33 @@
+{
+  "$ref": "#/definitions/GraphCheckpoint",
+  "definitions": {
+    "GraphCheckpoint": {
+      "type": "object",
+      "properties": {
+        "projector_id": {
+          "type": "string"
+        },
+        "projection_version": {
+          "type": "integer",
+          "exclusiveMinimum": 0
+        },
+        "last_applied_cursor": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "projector_id",
+        "projection_version",
+        "last_applied_cursor",
+        "updated_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

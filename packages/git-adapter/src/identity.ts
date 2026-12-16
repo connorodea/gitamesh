@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { promises as fs } from "node:fs";
+import { promises as fs, realpathSync } from "node:fs";
 import * as path from "node:path";
 
 import { runGit, runGitAllowNonZero } from "./exec.js";
@@ -46,7 +46,12 @@ export async function getRepositoryIdentity(cwd: string): Promise<RepositoryIden
   const gitCommonDir = path.isAbsolute(rawCommonDir)
     ? rawCommonDir
     : path.resolve(cwd, rawCommonDir);
-  const resolvedCommonDir = await fs.realpath(gitCommonDir);
+  let resolvedCommonDir: string;
+  try {
+    resolvedCommonDir = realpathSync.native(gitCommonDir);
+  } catch {
+    resolvedCommonDir = await fs.realpath(gitCommonDir);
+  }
 
   const defaultBranch = await resolveDefaultBranch(cwd);
 

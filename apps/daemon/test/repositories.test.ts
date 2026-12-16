@@ -1,3 +1,7 @@
+import { execFileSync } from "node:child_process";
+import { promises as fs } from "node:fs";
+import * as os from "node:os";
+import * as path from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { createInMemorySqliteStorage } from "@gitamesh/storage-sqlite";
 import type { SqliteStorageAdapter } from "@gitamesh/storage-sqlite";
@@ -155,5 +159,133 @@ describe("no delete route", () => {
     });
     expect(res.statusCode).toBe(404);
     expect(storage.listRepositories()).toHaveLength(1);
+  });
+});
+
+describe("on-disk git-adapter routes: GET /v1/repositories/:id, merge-check, task staleness, and claim symlink guard", () => {
+  let repoDir: string;
+  let outsideDir: string;
+
+  beforeEach(async () => {
+    repoDir = await fs.mkdtemp(path.join(os.tmpdir(), "gitamesh-daemon-git-"));
+    outsideDir = await fs.mkdtemp(path.join(os.tmpdir(), "gitamesh-daemon-outside-"));
+    const git = (args: string[]) => execFileSync("git", args, { cwd: repoDir, stdio: "pipe" }).toString().trim();
+    git(["init", "-b", "main"]);
+    git(["config", "user.email", "test@gitamesh.dev"]);
+    git(["config", "user.name", "Gitamesh Test"]);
+    await fs.writeFile(path.join(repoDir, "file.txt"), "line 1\n");
+    git(["add", "."]);
+    git(["commit", "-m", "initial"]);
+  });
+
+  afterEach(async () => {
+    await fs.rm(repoDir, { recursive: true, force: true });
+    await fs.rm(outsideDir, { recursive: true, force: true });
+  });
+
+  it("evaluates merge-check, task base_sha staleness, and rejects dangling symlink claims", async () => {
+    const adminHeaders = auth(["admin"]);
+    const git = (args: string[]) => execFileSync("git", args, { cwd: repoDir, stdio: "pipe" }).toString().trim();
+    const baseSha = git(["rev-parse", "HEAD"]);
+
+    // Create a clean feature branch and a diverged branch
+    git(["checkout", "-b", "feat/clean"]);
+    await fs.writeFile(path.join(repoDir, "feature.txt"), "clean feature\n");
+    git(["add", "."]);
+    git(["commit", "-m", "add feature"]);
+    const divergedSha = git(["rev-parse", "HEAD"]);
+    git(["checkout", "main"]);
+    await fs.writeFile(path.join(repoDir, "main-only.txt"), "advance main\n");
+    git(["add", "."]);
+    git(["commit", "-m", "advance main"]);
+
+    const regRes = await built.app.inject({
+      method: "POST",
+      url: "/v1/repositories",
+      headers: adminHeaders,
+      payload: {
+        display_name: "temp-repo",
+        git_common_dir: path.join(repoDir, ".git"),
+        default_branch: "main",
+        metadata: { local_repository_id: "repo_on_disk" },
+      },
+    });
+    expect(regRes.statusCode).toBe(201);
+
+    const getRes = await built.app.inject({
+      method: "GET",
+      url: "/v1/repositories/repo_on_disk",
+      headers: adminHeaders,
+    });
+    expect(getRes.statusCode).toBe(200);
+    expect(getRes.json().repository.repository_id).toBe("repo_on_disk");
+
+    // Merge check: feat/clean into main -> ready
+    const mergeRes = await built.app.inject({
+      method: "POST",
+      url: "/v1/repositories/repo_on_disk/merge-check",
+      headers: adminHeaders,
+      payload: { source_branch: "feat/clean" },
+    });
+    expect(mergeRes.statusCode).toBe(200);
+    expect(mergeRes.json()).toMatchObject({
+      repository_id: "repo_on_disk",
+      target_branch: "main",
+      source_branch: "feat/clean",
+      status: "ready",
+      changed_paths: ["feature.txt"],
+    });
+
+    // Task staleness: baseSha is an ancestor of main (not stale), divergedSha is not an ancestor of main (stale)
+    const freshTask = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: adminHeaders,
+        payload: { repository_id: "repo_on_disk", title: "fresh", base_sha: baseSha, branch: "main" },
+      })
+    ).json().task.task_id as string;
+    const staleTask = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: adminHeaders,
+        payload: { repository_id: "repo_on_disk", title: "stale", base_sha: divergedSha, branch: "main" },
+      })
+    ).json().task.task_id as string;
+
+    const freshCheck = await built.app.inject({
+      method: "GET",
+      url: `/v1/tasks/${freshTask}/staleness`,
+      headers: adminHeaders,
+    });
+    expect(freshCheck.statusCode).toBe(200);
+    expect(freshCheck.json().stale).toBe(false);
+
+    const staleCheck = await built.app.inject({
+      method: "GET",
+      url: `/v1/tasks/${staleTask}/staleness`,
+      headers: adminHeaders,
+    });
+    expect(staleCheck.statusCode).toBe(200);
+    expect(staleCheck.json().stale).toBe(true);
+
+    // Plant a dangling symlink inside repoDir pointing outside -> claim must reject with 400
+    await fs.symlink(
+      path.join(outsideDir, "nonexistent-secret.txt"),
+      path.join(repoDir, "escape-link.txt"),
+    );
+    const badClaim = await built.app.inject({
+      method: "POST",
+      url: `/v1/tasks/${freshTask}/claim`,
+      headers: adminHeaders,
+      payload: {
+        agentId: "agent_test",
+        workspaceSessionId: "ws_test",
+        requiredResources: [{ resourceType: "path", resourceKey: "escape-link.txt", mode: "write" }],
+      },
+    });
+    expect(badClaim.statusCode).toBe(400);
+    expect(badClaim.json().type).toContain("invalid-resource-key");
   });
 });

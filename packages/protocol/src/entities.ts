@@ -60,6 +60,55 @@ export const AGENT_STATES = [
 export type AgentState = (typeof AGENT_STATES)[number];
 export const AgentStateSchema = z.enum(AGENT_STATES);
 
+export const ACCESS_MODES = [
+  "default",
+  "auto_edit",
+  "plan",
+  "full_access",
+] as const;
+export type AccessMode = (typeof ACCESS_MODES)[number];
+export const AccessModeSchema = z.enum(ACCESS_MODES);
+
+export interface AccessModeDescriptor {
+  mode: AccessMode;
+  label: string;
+  description: string;
+  bypassPermissions: boolean;
+}
+
+export const ACCESS_MODE_DESCRIPTORS: Record<AccessMode, AccessModeDescriptor> = {
+  default: {
+    mode: "default",
+    label: "Default permissions",
+    description: "Prompts for confirmation before outside-workspace or network actions",
+    bypassPermissions: false,
+  },
+  auto_edit: {
+    mode: "auto_edit",
+    label: "Auto-accept edits",
+    description: "Automatically applies workspace file edits; prompts for shell commands",
+    bypassPermissions: false,
+  },
+  plan: {
+    mode: "plan",
+    label: "Plan mode",
+    description: "Read-only research and planning before making changes",
+    bypassPermissions: false,
+  },
+  full_access: {
+    mode: "full_access",
+    label: "Full access",
+    description: "Unrestricted access to the internet and any file on your computer",
+    bypassPermissions: true,
+  },
+};
+
+export function nextAccessMode(current: AccessMode): AccessMode {
+  const idx = ACCESS_MODES.indexOf(current);
+  const nextIdx = idx === -1 ? 0 : (idx + 1) % ACCESS_MODES.length;
+  return ACCESS_MODES[nextIdx]!;
+}
+
 export const AgentSchema = z.object({
   agent_id: z.string(),
   namespace_id: z.string(),
@@ -68,10 +117,35 @@ export const AgentSchema = z.object({
   version: z.string(),
   capabilities: z.array(z.string()),
   status: AgentStateSchema,
+  access_mode: AccessModeSchema.optional(),
   last_heartbeat_at: z.string().datetime().nullable(),
   metadata: metadataSchema,
 });
 export type Agent = z.infer<typeof AgentSchema>;
+
+export const DEVICE_STATES = [
+  "registered",
+  "online",
+  "offline",
+  "stale",
+  "revoked",
+] as const;
+export type DeviceState = (typeof DEVICE_STATES)[number];
+export const DeviceStateSchema = z.enum(DEVICE_STATES);
+
+export const DeviceSchema = z.object({
+  device_id: z.string(),
+  namespace_id: z.string(),
+  hostname: z.string(),
+  display_name: z.string(),
+  capabilities: z.array(z.string()),
+  status: DeviceStateSchema,
+  agent_id: z.string(),
+  last_heartbeat_at: z.string().datetime().nullable(),
+  created_at: z.string().datetime(),
+  metadata: metadataSchema,
+});
+export type Device = z.infer<typeof DeviceSchema>;
 
 export const WorkspaceSessionSchema = z.object({
   workspace_session_id: z.string(),
@@ -132,6 +206,7 @@ export const TaskSchema = z.object({
   required_capabilities: z.array(z.string()),
   dependencies: z.array(z.string()),
   join_policy: JoinPolicySchema,
+  quorum_count: z.number().int().positive().nullable().optional(),
   base_sha: z.string().nullable(),
   branch: z.string().nullable(),
   idempotency_key: z.string().nullable(),
@@ -259,6 +334,23 @@ export const INTEGRATION_STATES = [
 export type IntegrationState = (typeof INTEGRATION_STATES)[number];
 export const IntegrationStateSchema = z.enum(INTEGRATION_STATES);
 
+export const IntegrationCandidateSchema = z.object({
+  integration_id: z.string(),
+  repository_id: z.string(),
+  task_id: z.string(),
+  source_branch: z.string(),
+  target_branch: z.string(),
+  status: IntegrationStateSchema,
+  claimed_by_agent_id: z.string().nullable(),
+  notes: z.string(),
+  changed_paths: z.array(z.string()),
+  conflict_reason: z.string().nullable(),
+  created_at: z.string().datetime(),
+  updated_at: z.string().datetime(),
+  completed_at: z.string().datetime().nullable(),
+});
+export type IntegrationCandidate = z.infer<typeof IntegrationCandidateSchema>;
+
 // --- Agent collaboration records -------------------------------------------
 //
 // Everything below is APPEND-ONLY history: messages, acks, task revisions
@@ -281,6 +373,11 @@ export const MessageSchema = z.object({
   to: z.string(),
   repository_id: z.string().nullable(),
   task_id: z.string().nullable(),
+  conversation_id: z.string().nullable().optional(),
+  reply_to_id: z.string().nullable().optional(),
+  source_kind: z.enum(["native", "imported"]).optional(),
+  source_ref: z.string().nullable().optional(),
+  redacted_at: z.string().datetime().nullable().optional(),
   body: z.string(),
   created_at: z.string().datetime(),
   acked_by: z.array(MessageAckSchema),
@@ -295,6 +392,8 @@ export const TASK_UPDATABLE_FIELDS = [
   "branch",
   "base_sha",
   "dependencies",
+  "quorum_count",
+  "deadline_at",
 ] as const;
 export type TaskUpdatableField = (typeof TASK_UPDATABLE_FIELDS)[number];
 

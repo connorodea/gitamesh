@@ -19,7 +19,7 @@ Use the existing Gitamesh MCP LoopMem bridge, shipped previously, rather than im
 - Set `GITAMESH_LOOPMEM_BIN` to the installed binary (optional when on PATH).
 - Set `GITAMESH_LOOPMEM_STORE` to an **absolute, persistent local path** in the Gitamesh MCP process environment.
 - Configure Claude Code and Codex to use Gitamesh MCP (see `packages/mcp-server/README.md`); do not commit tokens.
-- Gitamesh daemon defaults to 8787; the CLI's documented 4477 placeholder is stale.
+- Gitamesh daemon, CLI and MCP server all default to 8787.
 
 Memory tools are disabled when `GITAMESH_LOOPMEM_STORE` is absent. The global installer only installs instructions and a Claude startup hook; it does not assume daemon availability or credentials.
 

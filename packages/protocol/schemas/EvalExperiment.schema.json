@@ -1,0 +1,197 @@
+{
+  "$ref": "#/definitions/EvalExperiment",
+  "definitions": {
+    "EvalExperiment": {
+      "type": "object",
+      "properties": {
+        "experiment_id": {
+          "type": "string"
+        },
+        "namespace_id": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "dataset_id": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "pending",
+            "running",
+            "completed",
+            "failed"
+          ]
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "enum": [
+                  "faithfulness",
+                  "hallucination",
+                  "answer_relevancy",
+                  "context_precision",
+                  "context_recall",
+                  "exact_match",
+                  "f1_overlap",
+                  "completeness",
+                  "tool_call_accuracy",
+                  "trajectory_efficiency",
+                  "json_validity",
+                  "toxicity_safety",
+                  "pii_leakage",
+                  "latency_cost_budget",
+                  "regex_match"
+                ]
+              },
+              "column_name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "threshold": {
+                "type": "object",
+                "properties": {
+                  "gte": {
+                    "type": "number"
+                  },
+                  "lte": {
+                    "type": "number"
+                  },
+                  "eq": {
+                    "type": "number"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "schema_mapping": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                }
+              },
+              "config": {
+                "type": "object",
+                "additionalProperties": {},
+                "default": {}
+              }
+            },
+            "required": [
+              "name"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "total_items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "evaluated_items": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pass_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "metric_summaries": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "metric_name": {
+                "type": "string"
+              },
+              "column_name": {
+                "type": "string"
+              },
+              "count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "passed_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pass_rate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "mean": {
+                "type": "number"
+              },
+              "min": {
+                "type": "number"
+              },
+              "max": {
+                "type": "number"
+              },
+              "p50": {
+                "type": "number"
+              },
+              "p95": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "metric_name",
+              "column_name",
+              "count",
+              "passed_count",
+              "pass_rate",
+              "mean",
+              "min",
+              "max",
+              "p50",
+              "p95"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "metadata": {
+          "$ref": "#/definitions/EvalExperiment/properties/metrics/items/properties/config"
+        }
+      },
+      "required": [
+        "experiment_id",
+        "namespace_id",
+        "repository_id",
+        "dataset_id",
+        "name",
+        "status",
+        "metrics",
+        "total_items",
+        "evaluated_items",
+        "pass_rate",
+        "metric_summaries",
+        "created_at",
+        "updated_at",
+        "metadata"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

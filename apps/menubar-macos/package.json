@@ -1,0 +1,13 @@
+{
+  "name": "@gitamesh/menubar-macos",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Native macOS desktop & menu bar app (Gitamesh Monitor.app) for monitoring agent communication and toggling Full access mode.",
+  "scripts": {
+    "build": "bash ./build-app.sh",
+    "install-app": "bash ./build-app.sh && ditto \"dist/Gitamesh Monitor.app\" \"/Applications/Gitamesh Monitor.app\" && /System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f \"/Applications/Gitamesh Monitor.app\" && mdimport \"/Applications/Gitamesh Monitor.app\"",
+    "start": "bash ./build-app.sh && open \"dist/Gitamesh Monitor.app\"",
+    "typecheck": "swiftc -parse-as-library -typecheck GitameshMenuBar.swift",
+    "test": "swiftc -parse-as-library -typecheck GitameshMenuBar.swift"
+  }
+}

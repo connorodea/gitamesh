@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import type { StorageAdapter } from "@gitamesh/core";
+import { CURRENT_SCHEMA_VERSION, type StorageAdapter } from "@gitamesh/core";
 import type { Metrics } from "../metrics.js";
 import { renderPrometheus } from "../metrics.js";
 import { requireScope } from "../auth.js";
@@ -25,6 +25,26 @@ export function registerHealthRoutes(
       return { status: "not_ready" };
     }
   });
+
+  app.get(
+    "/v1/schema",
+    {
+      preHandler: requireScope(storage, "repository:read", {
+        additionalAcceptedScopes: ["task:read"],
+      }),
+    },
+    async () => {
+      const migrations = storage.listSchemaMigrations();
+      const appliedVersion =
+        migrations.length > 0 ? migrations[migrations.length - 1]!.version : 0;
+      return {
+        current_version: CURRENT_SCHEMA_VERSION,
+        applied_version: appliedVersion,
+        up_to_date: appliedVersion >= CURRENT_SCHEMA_VERSION,
+        migrations,
+      };
+    },
+  );
 
   // Gated behind `admin` — task counts/labels could leak repository
   // structure to an unauthenticated caller otherwise.

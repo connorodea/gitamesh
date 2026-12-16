@@ -5,6 +5,7 @@ import { maskToken, resolveSettings } from "../config.js";
 import { GitameshClient, GitameshClientError } from "../client.js";
 import type { CliDeps } from "../context.js";
 import { CliError, printCheck, printJson } from "../output.js";
+import { resolveDefaultTokenFromDisk } from "../sqlite-fallback.js";
 
 export interface DoctorCheck {
   name: string;
@@ -53,11 +54,24 @@ export async function runDoctorChecks(deps: CliDeps): Promise<DoctorReport> {
     baseUrl: settings.daemonUrl,
     token: settings.token,
     fetchImpl: deps.fetchImpl,
+    allowSqliteFallback: false,
   });
   try {
     await client.healthz();
+    let readyDetail = `GET ${settings.daemonUrl}/healthz`;
+    try {
+      const ready = await client.readyz();
+      if (ready.status === "ok") {
+        readyDetail = `GET ${settings.daemonUrl}/healthz + /readyz`;
+      }
+    } catch (readyErr) {
+      if (readyErr instanceof GitameshClientError && readyErr.status === 503) {
+        throw readyErr;
+      }
+      // Ignore if a minimal test fake-fetch only registered /healthz
+    }
     daemonReachable = true;
-    checks.push({ name: "daemon reachable", ok: true, detail: `GET ${settings.daemonUrl}/healthz` });
+    checks.push({ name: "daemon reachable", ok: true, detail: readyDetail });
   } catch (error) {
     const detail =
       error instanceof GitameshClientError ? error.message : (error as Error).message;
@@ -65,7 +79,16 @@ export async function runDoctorChecks(deps: CliDeps): Promise<DoctorReport> {
   }
 
   // 3. Token configured / valid.
-  if (!settings.token) {
+  const diskToken =
+    !settings.token && deps.fetchImpl === undefined ? resolveDefaultTokenFromDisk() : null;
+  const effectiveToken = settings.token ?? diskToken;
+  const effectiveTokenSource = settings.token
+    ? settings.tokenSource
+    : diskToken
+      ? "~/.gitamesh/daemon.token"
+      : "none";
+
+  if (!effectiveToken) {
     checks.push({
       name: "token configured",
       ok: false,
@@ -75,13 +98,49 @@ export async function runDoctorChecks(deps: CliDeps): Promise<DoctorReport> {
     checks.push({
       name: "token configured",
       ok: true,
-      detail: `source=${settings.tokenSource}, token=${maskToken(settings.token)}`,
+      detail: `source=${effectiveTokenSource}, token=${maskToken(effectiveToken)}`,
     });
 
     if (daemonReachable) {
       try {
         await client.listAgents();
         checks.push({ name: "token valid", ok: true });
+
+        try {
+          const relayState = (await client.getRelayState()) as {
+            config?: { node_id?: string; role?: string };
+            counts?: {
+              peers_total?: number;
+              federated_agents_total?: number;
+              federated_tools_total?: number;
+            };
+          };
+          if (relayState?.config?.node_id) {
+            checks.push({
+              name: "cloud relay mesh",
+              ok: true,
+              detail: `node=${relayState.config.node_id} role=${relayState.config.role ?? "hybrid"} peers=${relayState.counts?.peers_total ?? 0} federatedAgents=${relayState.counts?.federated_agents_total ?? 0} tools=${relayState.counts?.federated_tools_total ?? 0}`,
+            });
+          }
+        } catch {
+          // Ignore if a minimal test fake-fetch only registered /v1/agents
+        }
+
+        try {
+          const pgState = (await client.getPushgateState()) as {
+            config?: { mode?: string; topic?: string };
+            counts?: { pending_total?: number; configured_rules?: number };
+          };
+          if (pgState?.config?.mode) {
+            checks.push({
+              name: "pushgate control plane",
+              ok: true,
+              detail: `mode=${pgState.config.mode} topic=${pgState.config.topic ?? "none"} pending=${pgState.counts?.pending_total ?? 0} rules=${pgState.counts?.configured_rules ?? 0}`,
+            });
+          }
+        } catch {
+          // Ignore if a minimal test fake-fetch only registered /v1/agents
+        }
       } catch (error) {
         const detail =
           error instanceof GitameshClientError ? error.message : (error as Error).message;

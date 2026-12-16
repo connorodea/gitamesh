@@ -164,12 +164,31 @@ Problem Details](https://www.rfc-editor.org/rfc/rfc9457) with
 |---|---|---|
 | `GET /healthz` | none | Liveness. |
 | `GET /readyz` | none | Readiness — runs a trivial `SELECT 1` against storage. |
+| `GET /openapi.json` | none | Live OpenAPI 3.1.0 specification covering every registered route and all 23 `@gitamesh/protocol` component schemas (`apps/daemon/test/openapi.test.ts`). |
+| `GET /v1/schema` | `repository:read` / `task:read` | Returns `{ current_version, applied_version, up_to_date, migrations }` from `schema_migrations`. |
 | `GET /metrics` | `admin` | Prometheus text exposition format. |
+| `GET /v1/admin/integrity` / `POST /v1/admin/compact` / `GET /v1/admin/snapshot` / `POST /v1/admin/restore` | `admin` | Storage invariant audit, cursor-safe retention compaction, secret-redacted portable JSON snapshot export, and cross-backend DR snapshot restore. |
+| `POST /v1/webhooks` / `GET /v1/webhooks*` / `PATCH` / `DELETE` / `POST /v1/webhooks/:id/test` / `POST /v1/webhooks/dispatch` | `repository:write` / `repository:read` | SSRF-hardened, HMAC-SHA256–signed (`X-Gitamesh-Signature-256`) outbound webhooks with retry/dead-letter ledger. |
+| `GET /v1/analytics/{freshness,summary,graph,patterns}` & `POST /v1/analytics/{project,ingest}` | `repository:read` / `task:create` | Event-sourced coordination & conversation property-graph projection, latency quantiles, handoff bottlenecks, and cluster analytics. |
 | `POST /v1/agents` | `agent:register` | Registers an agent. Idempotency-Key aware. |
 | `GET /v1/agents` | `repository:read` | Lists all agents. (No dedicated `agent:read` scope exists in the spec's scope list — `repository:read` doubles as the general read scope for agents/claims listing; documented here rather than invented silently.) |
 | `POST /v1/agents/:agentId/heartbeat` | `agent:heartbeat` | Advances agent status to `online`; naturally idempotent (repeating it just re-stamps `last_heartbeat_at`). |
+| `PATCH /v1/agents/:agentId` | `agent:heartbeat` | Updates an agent's `access_mode` (`default` \| `auto_edit` \| `plan` \| `full_access`), `status` (`online` \| `draining` \| `offline`), `display_name`, `capabilities`, or `metadata`. Transitioning to `draining` or `offline` aborts any active subprocess on that agent. |
+| `POST /v1/agents/:agentId/execute` | `task:claim` | Body: `{ prompt, cwd?, repository_id?, task_id?, wait? }`. Spawns the agent's local CLI (`claude`, `codex`, `gemini`, `agy`, or custom `metadata.binary_path`) with its current `access_mode` flags, streams output into `/v1/messages`, and emits `agent.execution.started` / `completed` / `failed`. |
+| `POST /v1/agents/:agentId/abort` | `task:claim` | Body: `{ reason? }`. Terminates (`SIGTERM`) any active CLI subprocess for `:agentId` and returns `{ aborted, agent_id }`. |
+| `GET /v1/runtimes` | `repository:read` | Returns `{ runtimes, active_executions }` describing installed local AI agent CLIs and currently running agent subprocesses. |
 | `POST /v1/repositories` | `repository:write` | Body: `{ display_name, git_common_dir, default_branch, namespace_id?, metadata? }`. Idempotent without an Idempotency-Key: a repository already registered under `metadata.local_repository_id` (else under the same `namespace_id` + `git_common_dir`) is returned unchanged with `200` and `replayed: true`; a new one returns `201`. `repository_id` is `metadata.local_repository_id` when sent, else generated. Emits `repository.registered`. |
-| `GET /v1/repositories` | `repository:read` | Lists all repositories, oldest first. There is no update or delete route. |
+| `GET /v1/repositories` | `repository:read` | Lists all repositories, oldest first. |
+| `GET /v1/repositories/:repositoryId` | `repository:read` | Inspects one repository with task counts and active path locks. |
+| `POST /v1/repositories/:repositoryId/merge-check` | `repository:read` | Read-only `git merge-tree` assessment + merge-base changed paths for `{ source_branch, target_branch? }`. |
+| `POST /v1/repositories/:repositoryId/worktrees/sync` | `repository:write` | Discovers on-disk git worktrees and syncs them into durable storage. |
+| `POST /v1/devices` / `GET /v1/devices` / `GET /v1/devices/:id` / `POST /v1/devices/:id/heartbeat` / `PATCH /v1/devices/:id` | `device:register` / `device:read` / `device:heartbeat` | Multi-device worker registration, capability filtering (`?capability=`), and heartbeats. |
+| `POST /v1/workflows` / `POST /v1/workflows/instantiate` / `GET /v1/workflows` / `GET /v1/workflows/:id` / `GET /v1/workflows/:id/dag` / `PATCH /v1/workflows/:id` | `task:create` / `task:read` | Durable workflows, atomic declarative DAG blueprint instantiation, topological depth/critical-path/bottleneck analysis, and status updates. |
+| `GET /v1/worktrees` & `POST/GET/PATCH /v1/workspace-sessions*` | `repository:read` / `task:claim` | Stored worktrees and agent workspace sessions. |
+| `POST /v1/integrations` / `GET /v1/integrations*` / `POST /v1/integrations/:id/{claim,verify,resolve}` | `task:complete` / `task:claim` / `task:read` | Verified integration candidate queue with per-target-branch claim exclusion, automatic `git merge-tree` verification, and overlapping sibling stale invalidation. |
+| `POST /v1/tasks/:taskId/{dispatch,wait,cancel-subtasks}` & `GET /v1/tasks/:taskId/{subtasks,staleness}` | `task:create` / `task:read` / `task:complete` | Async subtask fan-out, fan-in result summary, event-driven long-poll wait, straggler cancellation, and `base_sha` staleness check. |
+| `POST/GET /v1/tokens` & `POST /v1/tokens/:tokenId/revoke` | `admin` | Scoped bearer token minting, metadata listing, and revocation. |
+| `/v1/traces*`, `/v1/datasets*`, `/v1/evals*`, `/v1/prompts*`, `/v1/guardrails*`, `/v1/redteam*` | `trace:*` / `eval:*` | Catalyst agentic observability, spans, datasets, 15-metric evaluations, prompt registry, guardrails, and red-team suites. |
 | `POST /v1/tasks` | `task:create` | Creates a task. Idempotency-Key aware. Unregistered `repository_id`: as for messages. |
 | `GET /v1/tasks` | `task:read` | Optional `?repositoryId=` / `?status=` / `?agentId=` (tasks that agent holds) / `?unclaimed=true` filters. Each task carries `owner` (`{agent_id, display_name, attempt_id, heartbeat_at, expires_at}` or null), `readiness` (`ready`/`blocked`, null once not waiting) and `blocked_by`. |
 | `GET /v1/tasks/:taskId` | `task:read` | Returns `{ task, notes, revisions }`. 404 problem-details if missing. |
@@ -181,7 +200,9 @@ Problem Details](https://www.rfc-editor.org/rfc/rfc9457) with
 | `POST /v1/tasks/:taskId/heartbeat` | `task:claim` | Body: `{ attemptId, fencingToken, leaseDurationMs? }`. Reuses `task:claim` — the spec's scope list has no separate scope for it. |
 | `POST /v1/tasks/:taskId/complete` | `task:complete` | Body: `{ attemptId, fencingToken, result? }`. Idempotent via the attempt's own terminal-status check in `CoordinationEngine`. |
 | `POST /v1/tasks/:taskId/fail` | `task:complete` | Body: `{ attemptId, fencingToken, error }`. Reuses `task:complete` (both are attempt-terminal operations; no separate scope exists). |
-| `POST /v1/tasks/:taskId/cancel` | `task:complete` | Not an engine method — implemented directly in the daemon route (see "What's implemented directly in the daemon" below) inside a single `storage.transaction()`. Cancels the task and any of its still-active attempts/claims/leases. |
+| `POST /v1/tasks/:taskId/{request-approval,approve,reject}` & `POST /v1/tasks/{sweep-overdue,plan-assignments}` | `task:claim` / `task:complete` / `task:create` | Human & lead-agent approval gates, overdue `deadline_at` escalation sweeper, and capability-aware fleet auto-assignment planner. |
+| `POST /v1/tasks/:taskId/cancel` | `task:complete` | Delegates to `CoordinationEngine.cancelTask` — atomically cancels the task, active attempts/claims/leases, pending child tasks, and re-evaluates downstream `evaluateFanIn` dependents. |
+| `POST /v1/tasks/:taskId/run` | `task:claim` | Body: `{ agent_id?, cwd?, wait? }`. Claims the task on the specified or first online agent, executes the task prompt via `AgentRunner.executePrompt`, appends a task note + reply message, and completes the attempt when execution succeeds. |
 | `GET /v1/claims` | `repository:read` | Optional `?repositoryId=` filter. Lists active (unreleased) resource claims. |
 | `POST /v1/claims/:claimId/release` | `admin` | Manual release — a governance escape hatch outside the normal complete/fail/expire lifecycle, so it's gated behind `admin` rather than a claim-specific scope (none exists). |
 | `POST /v1/messages` | `task:claim` | Body: `{ from, to, body, repository_id?, task_id? }`; `to` is an agent id or `"all"`. Append-only. A non-null `repository_id` that is not registered adds `warnings` (or is refused under `GITAMESH_UNREGISTERED_REPOSITORY=refuse`). |
@@ -220,35 +241,17 @@ whose dependencies have not met its `join_policy` (409
 
 ### What's implemented directly in the daemon vs. in `CoordinationEngine`
 
-`CoordinationEngine` (packages/core) only *calls* `claimTask`,
-`heartbeatAttempt`, `completeAttempt`, `failAttempt`, and
-`expireStaleLeases` internally — the concurrency-control invariants.
-Everything else this daemon exposes (agent registration/listing/
-heartbeat, task creation/listing, task cancellation, manual claim
-release, event listing/streaming, auth/tokens) is daemon-layer
-CRUD/observability with no coordination-invariant content. It's
-implemented against extra methods on the shared `StorageAdapter`
-interface itself (`packages/core/src/storage-adapter.ts`: `saveAgent`/
-`getAgent`/`listAgents`, `listTasks`/`countTasksByStatus`,
-`listActiveResourceClaims`/`releaseResourceClaim`, `listEventsSince`/
-`listAllEvents`/`latestEventCursor`, `saveToken`/`getTokenByHash`/
-`listTokens`/`revokeToken`, `ping`) rather than a concrete class — every
-route file types `storage` as `StorageAdapter`, never
-`SqliteStorageAdapter`/`PostgresStorageAdapter` directly, so either
-driver can back this daemon interchangeably. This still keeps
-ADR-0001's "core stays storage-agnostic" invariant intact: none of these
-daemon-only methods are called by `CoordinationEngine`, they're just
-part of the same interface contract both storage packages implement.
-
-`POST /v1/tasks/:taskId/cancel` is the one route that mutates
-coordination state (task/attempt/claim/lease) without an
-`CoordinationEngine` method to call — there is no `cancelTask` in the
-engine yet. It's implemented in `apps/daemon/src/routes/tasks.ts` using
-the same primitives the engine itself uses (`canTransitionTask`,
-`canTransitionAttempt` from `@gitamesh/core`, and a single
-`storage.transaction()` for atomicity), so it's consistent with the
-engine's own invariants without needing a new core API for a single
-milestone's worth of one route.
+`CoordinationEngine` (`packages/core`) implements all stateful concurrency-control
+invariants (`claimTask`, `heartbeatAttempt`, `completeAttempt`, `failAttempt`,
+`cancelTask`, `expireStaleLeases`, `sweepOverdueTasks`, `requestTaskApproval`,
+`approveTask`, and `rejectTaskApproval`), while `GraphAnalyticsEngine`,
+`runMeshCoordinationBenchmark`, OTLP trace conversion, and `compactStorage` /
+`auditStorageIntegrity` also live in `@gitamesh/core`. Everything else this
+daemon exposes (agent registration/listing/heartbeat, repository/worktree CRUD,
+manual claim release, event streaming, webhooks, and bearer token issuance with
+optional multi-tenant `namespaces` restrictions) is daemon-layer HTTP/WS transport
+implemented against the shared `StorageAdapter` interface so `SqliteStorageAdapter`
+and `PostgresStorageAdapter` remain drop-in interchangeable.
 
 ## Auth & scopes
 
@@ -343,12 +346,6 @@ section 12, simplified for this milestone:
   cost (each call blocks the daemon process's event loop for the
   round-trip, same as `better-sqlite3` already does today). Real
   concurrency across daemon processes still comes from Postgres itself.
-- **Integration-candidate routes** — `packages/core` has no
-  integration-candidate lifecycle support yet (only the
-  `IntegrationState` enum exists in `packages/protocol`, unconsumed), so
-  this milestone deliberately did not half-build routes for it, per the
-  task's own instruction to prefer a fully-implemented core surface over
-  a partially-built extra one.
 - **Production TLS / remote exposure** — binds to `127.0.0.1` by
   default; putting this behind Caddy (or similar) with TLS termination
   and real network exposure is out of scope here.

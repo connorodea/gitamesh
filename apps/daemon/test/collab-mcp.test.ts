@@ -14,6 +14,7 @@ import { handleCreateTask, CreateTaskInputSchema } from "../../../packages/mcp-s
 import { handleClaimTask, ClaimTaskInputSchema } from "../../../packages/mcp-server/src/tools/claim-task.js";
 import { handleListTasks, ListTasksInputSchema, ListTasksOutputSchema } from "../../../packages/mcp-server/src/tools/list-tasks.js";
 import { handleRegisterAgent, RegisterAgentInputSchema } from "../../../packages/mcp-server/src/tools/register-agent.js";
+import { handleWatchEvents, WatchEventsInputSchema } from "../../../packages/mcp-server/src/tools/watch-events.js";
 import * as repositories from "../../../packages/mcp-server/src/tools/repositories.js";
 import { buildServer, type BuiltServer } from "../src/server.js";
 import { mintToken, SCOPES } from "../src/auth.js";
@@ -331,3 +332,213 @@ describe("MCP repositories", () => {
     expect(again).toMatchObject({ replayed: true, repository: { repository_id: first.repository.repository_id } });
   });
 });
+
+describe("MCP agent steering & runtime discovery against live daemon", () => {
+  it("set_agent_mode, abort_agent, and list_runtimes round-trip cleanly", async () => {
+    const claude = await agent("claude-mcp-worker");
+
+    const modeUpdated = ok(
+      await collab.handleSetAgentMode(
+        collab.SetAgentModeInputSchema.parse({
+          agentId: claude,
+          accessMode: "full_access",
+          status: "online",
+        }),
+        client,
+      ),
+    );
+    expect(modeUpdated.agent).toMatchObject({
+      agent_id: claude,
+      access_mode: "full_access",
+      status: "online",
+    });
+
+    const aborted = ok(
+      await collab.handleAbortAgent(
+        collab.AbortAgentInputSchema.parse({ agentId: claude, reason: "mcp test" }),
+        client,
+      ),
+    );
+    expect(aborted).toEqual({ ok: true, aborted: false, agent_id: claude });
+
+    const runtimes = ok(
+      await collab.handleListRuntimes(collab.ListRuntimesInputSchema.parse({}), client),
+    );
+    expect(Array.isArray(runtimes.runtimes)).toBe(true);
+    expect(Array.isArray(runtimes.active_executions)).toBe(true);
+  });
+
+  it("steer_agent and run_task execute custom binary_path and complete task end-to-end", async () => {
+    const reg = ok(
+      await handleRegisterAgent(
+        RegisterAgentInputSchema.parse({
+          displayName: "echo-mcp-agent",
+          runtime: "custom",
+          capabilities: ["code"],
+          metadata: {
+            binary_path: "/bin/echo",
+            args: ["mcp-exec:"],
+            raw_prompt: true,
+          },
+        }),
+        client,
+      ),
+    );
+    const agentId = (reg.agent as { agent_id: string }).agent_id;
+
+    const steered = ok(
+      await collab.handleSteerAgent(
+        collab.SteerAgentInputSchema.parse({
+          agentId,
+          prompt: "hello from mcp steer",
+          wait: true,
+        }),
+        client,
+      ),
+    );
+    expect(steered.execution).toMatchObject({
+      agent_id: agentId,
+      status: "completed",
+    });
+    expect(steered.execution.output).toContain("mcp-exec: hello from mcp steer");
+
+    const taskId = await task("Run via MCP handleRunTask");
+    const ran = ok(
+      await collab.handleRunTask(
+        collab.RunTaskInputSchema.parse({
+          taskId,
+          agentId,
+          wait: true,
+        }),
+        client,
+      ),
+    );
+    expect(ran.execution.status).toBe("completed");
+    expect(ran.task.status).toBe("completed");
+
+    const listedAgents = ok(
+      await collab.handleListAgents(collab.ListAgentsInputSchema.parse({}), client),
+    );
+    expect(listedAgents.agents).toEqual(
+      expect.arrayContaining([expect.objectContaining({ agent_id: agentId, display_name: "echo-mcp-agent" })]),
+    );
+
+    const events = ok(
+      await handleWatchEvents(
+        WatchEventsInputSchema.parse({ since: 0, limit: 50 }),
+        client,
+      ),
+    );
+    expect(events.events.length).toBeGreaterThan(0);
+    expect(events.nextCursor).toBeGreaterThan(0);
+
+    const taskToCancel = await task("Task to cancel via MCP");
+    const cancelled = ok(
+      await collab.handleCancelTask(
+        collab.CancelTaskInputSchema.parse({ taskId: taskToCancel, reason: "no longer needed" }),
+        client,
+      ),
+    );
+    expect((cancelled.task as { status: string }).status).toBe("cancelled");
+
+    const workflows = ok(
+      await collab.handleListWorkflows(
+        collab.ListWorkflowsInputSchema.parse({ repositoryId: REPO }),
+        client,
+      ),
+    );
+    expect(workflows.workflows.length).toBeGreaterThan(0);
+    expect(workflows.workflows[0]?.total_tasks).toBeGreaterThanOrEqual(2);
+
+    const gotAgent = ok(
+      await collab.handleGetAgent(
+        collab.GetAgentInputSchema.parse({ agentId: "echo-mcp-agent" }),
+        client,
+      ),
+    );
+    expect(gotAgent.agent).toMatchObject({
+      agent_id: agentId,
+      display_name: "echo-mcp-agent",
+    });
+
+    // Verify accessMode top-level persistence on register_agent + steer_agent by display_name
+    const regFull = ok(
+      await handleRegisterAgent(
+        RegisterAgentInputSchema.parse({
+          displayName: "named-echo-worker",
+          runtime: "custom",
+          accessMode: "full_access",
+          metadata: {
+            binary_path: "/bin/echo",
+            args: ["named:"],
+            raw_prompt: true,
+          },
+        }),
+        client,
+      ),
+    );
+    expect(regFull.agent.access_mode).toBe("full_access");
+
+    const steeredByName = ok(
+      await collab.handleSteerAgent(
+        collab.SteerAgentInputSchema.parse({
+          agentId: "named-echo-worker",
+          prompt: "resolved-display-name",
+          wait: true,
+        }),
+        client,
+      ),
+    );
+    expect((steeredByName.execution as { output: string }).output).toContain(
+      "named: resolved-display-name",
+    );
+
+    // Verify heartbeat_agent, ack_all_messages, and get_repository (task_18_1)
+    const hb = ok(
+      await collab.handleHeartbeatAgent(
+        collab.HeartbeatAgentInputSchema.parse({ agentId: regFull.agent.agent_id }),
+        client,
+      ),
+    );
+    expect((hb.agent as { status: string }).status).toBe("online");
+
+    ok(
+      await repositories.handleRegisterRepository(
+        repositories.RegisterRepositoryInputSchema.parse({
+          displayName: "gitamesh-main",
+          gitCommonDir: "/repos/gitamesh/.git",
+          defaultBranch: "main",
+          repositoryId: REPO,
+        }),
+        client,
+      ),
+    );
+    const repoGot = ok(
+      await repositories.handleGetRepository(
+        repositories.GetRepositoryInputSchema.parse({ repositoryId: "gitamesh-main" }),
+        client,
+      ),
+    );
+    expect(repoGot.repository.repository_id).toBe(REPO);
+    expect(repoGot.summary.total_tasks).toBeGreaterThanOrEqual(2);
+
+    ok(
+      await collab.handleSendMessage(
+        collab.SendMessageInputSchema.parse({
+          from: agentId,
+          to: regFull.agent.agent_id,
+          body: "batch-ack-me",
+        }),
+        client,
+      ),
+    );
+    const batchAcked = ok(
+      await collab.handleAckAllMessages(
+        collab.AckAllMessagesInputSchema.parse({ agentId: regFull.agent.agent_id }),
+        client,
+      ),
+    );
+    expect(batchAcked.acked_count).toBeGreaterThanOrEqual(1);
+  });
+});
+

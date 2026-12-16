@@ -1,4 +1,4 @@
-import { runGit, runGitAllowNonZero } from "./exec.js";
+import { assertSafeGitRef, runGit, runGitAllowNonZero } from "./exec.js";
 
 /**
  * Determines whether `baseSha` (typically a `Task.base_sha` an attempt was
@@ -25,7 +25,9 @@ export async function isBaseShaStale(
   baseSha: string,
   branch: string,
 ): Promise<boolean> {
-  const tipResult = await runGit(cwd, ["rev-parse", branch]);
+  assertSafeGitRef(baseSha, "baseSha");
+  assertSafeGitRef(branch, "branch");
+  const tipResult = await runGit(cwd, ["rev-parse", "--verify", "--end-of-options", `${branch}^{commit}`]);
   const tip = tipResult.stdout.trim();
   if (tip === baseSha) {
     return false;
@@ -34,6 +36,7 @@ export async function isBaseShaStale(
   const ancestorCheck = await runGitAllowNonZero(cwd, [
     "merge-base",
     "--is-ancestor",
+    "--end-of-options",
     baseSha,
     branch,
   ]);

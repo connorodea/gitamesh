@@ -16,7 +16,7 @@ This installs the skill globally for Claude Code and Codex, appends idempotent i
 
 ## Connect coordination
 
-Build and run the existing Gitamesh daemon and MCP server following `apps/daemon/README.md` and `packages/mcp-server/README.md`. The MCP server documents global Claude and Codex configuration. Do not put bearer tokens in repository files. Gitamesh's daemon uses port **8787** by default; the CLI README documents an older 4477 placeholder, so explicitly configure the URL when using the CLI.
+Build and run the existing Gitamesh daemon and MCP server following `apps/daemon/README.md` and `packages/mcp-server/README.md`. The MCP server documents global Claude and Codex configuration. Do not put bearer tokens in repository files. Gitamesh's daemon uses port **8787** by default; the CLI and MCP server default to the same URL.
 
 Use Gitamesh claims for concurrent work, not the progress Markdown file. A successful claim returns an attempt ID and fencing token; heartbeat while working, and complete/fail with that token. A 409 means ownership was not obtained. If the daemon is unreachable, report degraded coordination and avoid overlapping edits.
 

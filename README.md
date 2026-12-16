@@ -19,99 +19,117 @@ provider, not a chatbot, not a CI platform, and not an IDE.
   and an RFC 9457 problem-details error module.
 - **`packages/core`** — pure state-transition graphs for Task, Attempt,
   Agent, and Integration lifecycles, hierarchical resource-path conflict
-  detection, resource-key validation/canonicalization, and the
-  `CoordinationEngine`: `claimTask`, `heartbeatAttempt`,
-  `completeAttempt`, `failAttempt`, `expireStaleLeases`, all implemented
-  against a storage-agnostic `StorageAdapter` interface.
-- **`packages/storage-sqlite`** — a `better-sqlite3` (WAL mode)
-  implementation of `StorageAdapter`, with in-memory and file-backed
-  factories.
+  detection, resource-key validation/canonicalization, `CoordinationEngine`
+  (`claimTask`, `heartbeatAttempt`, `completeAttempt`, `failAttempt`,
+  `cancelTask`, `expireStaleLeases`, `sweepOverdueTasks`,
+  `requestTaskApproval`, `approveTask`, `rejectTaskApproval`), declarative DAG
+  workflow blueprints & critical-path analysis (`instantiateWorkflowBlueprint`,
+  `analyzeWorkflowDag`), capability-aware fleet scheduling
+  (`planTaskAssignments`), async subtask orchestration (`dispatchSubtasks`,
+  `collectSubtaskResults`), `GraphAnalyticsEngine` (event-sourced
+  property-graph projection + pattern & bottleneck analytics),
+  `exportTraceToOtlpJson` / `importOtlpJsonTraces` (`OTLP/JSON` interop),
+  Catalyst experiment regression diffing & trace budget guardrails
+  (`compareExperiments`, `evaluateTraceBudget`, `runMeshCoordinationBenchmark`),
+  and cursor-safe storage maintenance & cross-backend DR snapshots
+  (`auditStorageIntegrity`, `compactStorage`, `exportPortableSnapshot`,
+  `importPortableSnapshot`), all implemented against a storage-agnostic
+  `StorageAdapter` interface (`CURRENT_SCHEMA_VERSION = 7`).
+- **`packages/storage-sqlite`** & **`packages/storage-postgres`** —
+  `better-sqlite3` (WAL mode) and PostgreSQL (`pg` + `SELECT ... FOR UPDATE`
+  row locking, PGlite-tested) implementations of `StorageAdapter` with
+  versioned `schema_migrations` (`v1`–`v7`) and cursor-safe retention pruning.
 - **`packages/testkit`** — shared test helpers (in-memory engine
-  factory, entity builders) for packages built in later milestones.
-- **`packages/git-adapter`** — a safe (argument-array, never
-  shell-interpolated), read-only-with-respect-to-the-working-tree wrapper
-  around the `git` CLI: stable cross-worktree repository identity
-  (`getRepositoryIdentity` + `getOrCreateRepositoryId`), porcelain-based
-  worktree discovery (`listWorktrees`), changed-path/merge-base helpers,
-  base-SHA staleness detection, a read-only merge-conflict assessment
-  (`assessMergeConflict`, via `git merge-tree`), and the filesystem-aware
-  symlink-escape check (`resolveAndValidateResourceKey`) that
-  `packages/core/src/resource-keys.ts` explicitly defers to this package.
+  factory, entity builders).
+- **`packages/git-adapter`** — a safe (`--end-of-options`, argument-array,
+  never shell-interpolated), read-only-with-respect-to-the-working-tree
+  wrapper around the `git` CLI: APFS case-canonical cross-worktree
+  repository identity (`getRepositoryIdentity` + `getOrCreateRepositoryId`),
+  porcelain-based worktree discovery (`listWorktrees`), changed-path /
+  merge-base helpers, base-SHA staleness detection, read-only merge-conflict
+  assessment (`assessMergeConflict`, via `git merge-tree`), and dangling-leaf
+  + parent symlink-escape checks (`resolveAndValidateResourceKey`).
 - **`packages/cli`** — the `gitamesh` command-line interface: `init`,
-  `doctor`, `status`, `repo register/list/status`, `agent
-  register/heartbeat/list`, `task
-  create/list/show/update/note/claim/heartbeat/complete/fail/cancel`
-  (with `--depends-on`, owner and blocked/ready columns), `msg
-  send/list/ack` (append-only agent messages), `lock
-  acquire/list/heartbeat/release` (path locks with a TTL). See `packages/cli/README.md` for the full command
-  reference and a coordination note on which daemon routes exist yet.
+  `doctor`, `schema`, `openapi`, `status`, `repo`, `agent`, `device`, `task`
+  (including `quorum_count`, `dispatch`/`subtasks`/`wait`/`cancel-subtasks`,
+  `request-approval`/`approve`/`reject`, `sweep-overdue`, `staleness`,
+  `impact`, `audit-deps`, and `run`), `workflow` (`bottlenecks`), `integration`,
+  `msg` (`ack --all`, `redact`, `multicast`), `lock` (`release-all`, `transfer`),
+  `claim`, `memory` (LoopMem shared memory), `events` (`watch` WebSocket
+  stream), `analytics` (`freshness`, `project`, `ingest`, `summary`, `graph`,
+  `patterns`, `scorecard`), `webhook` (`create`, `list`, `show`, `test`, `delete`,
+  `dispatch`, `health`, `redrive`, `redrive-all`), `pushgate` (`status`, `config`,
+  `mode`, `bell`, `rule`, `evaluate`, `notify`, `gate`, `ask`, `resolve`, `logs`),
+  `admin` (`integrity`, `compact`, `snapshot`), `token`
+  (`--namespace`), `metrics`, `simulate`, `mode`, `steer`, `menubar`, and
+  Catalyst `trace` (`export-otlp`, `import-otlp`, `anomalies`) / `dataset`
+  (`curate-traces`, `split`) / `eval` (`benchmark`, `prompt-sweep`) / `prompt` /
+  `guardrail` (`audit`) / `redteam` (`compare`) commands.
 - **`apps/daemon`** — the Fastify HTTP/WebSocket coordination daemon:
-  `/healthz` `/readyz` `/metrics`, `/v1/agents*`, `/v1/tasks*`,
-  `/v1/messages*`, `/v1/locks*`, `/v1/claims*`, `/v1/events` + a `/v1/events/stream` WebSocket with
-  gap-free cursor-based reconnect, opaque bearer-token auth with scopes,
-  per-token rate limiting, and `Idempotency-Key`-aware mutating routes,
-  all backed by the embedded `storage-sqlite` adapter. See
-  `apps/daemon/README.md` for the full route table, scope model, and how
-  to mint a bootstrap admin token.
-
-- **`packages/sdk-typescript`** (`@gitamesh/sdk`) — a typed, injectable
-  TypeScript client for `apps/daemon`'s HTTP + WebSocket API: agent
-  registration/heartbeat, task create/list/get, atomic `claimTask`
-  (typed `GitameshConflictError` on 409), a heartbeat-loop helper,
-  complete/fail/cancel, resource-claim listing/release, `Idempotency-Key`
-  threading, and a `subscribeToEvents` WebSocket client with cursor-based
-  gap-free auto-reconnect. See `packages/sdk-typescript/README.md`.
-- **`packages/mcp-server`** (`@gitamesh/mcp-server`) — a stdio MCP (Model
-  Context Protocol) server exposing Gitamesh coordination as tools an AI
-  coding agent (Claude Code, Codex, Cursor) can call directly: status,
-  agent registration, task create/list/claim/heartbeat/complete/fail,
-  claim listing, and a cursor-based event-page tool, all
-  schema-validated (zod) and structured — a 409 claim conflict returns a
-  structured result rather than a thrown error. Built against a small
-  temporary internal daemon client pending `@gitamesh/sdk-typescript`
-  integration; see `packages/mcp-server/README.md` for client-config
-  snippets and design notes.
-- **`packages/simulator`** (`@gitamesh/simulator`) — the deterministic,
-  seedable adversarial scenario harness from the spec's `gitamesh
-  simulate` (section 16): drives a real `CoordinationEngine` + real
-  in-memory SQLite storage through claim races, resource-claim races,
-  duplicate/idempotent-command replay, worker-crash + fencing-token
-  supersession, and path-traversal/symlink-key rejection, all from a
-  single `mulberry32` PRNG seed, and writes a `simulation-report.json`
-  with a per-scenario `reproductionCommand`. Also honestly documents,
-  rather than fakes, the spec scenarios blocked on missing
-  `packages/core` features (base_sha staleness, integration candidates)
-  — see `packages/simulator/README.md`. Fan-in join-policy evaluation
-  (`Task.join_policy`/`Task.dependencies`) is implemented
-  (`packages/core/src/fan-in.ts`); `"quorum"` policy remains a documented
-  no-op pending a threshold field in the schema. Cancellation cascade is
-  implemented too (`CoordinationEngine.cancelTask`,
-  `packages/core/src/cancellation.ts`): cancelling a task cascades to
-  still-pending/blocked children and, via the same fan-in reducer,
-  dead-letters dependents that can never complete.
+  `/healthz`, `/readyz`, `/openapi.json` (OpenAPI 3.1.0), `/v1/schema`,
+  `/metrics`, `/v1/tokens*` (with multi-tenant `namespaces` isolation),
+  `/v1/admin/{integrity,compact,snapshot}`, `/v1/repositories*` (including
+  `merge-check` and `worktrees/sync`), `/v1/agents*`, `/v1/devices*`,
+  `/v1/workflows*`, `/v1/worktrees`, `/v1/workspace-sessions*`, `/v1/tasks*`
+  (async subtask orchestration, approval gates, deadline sweeping, and
+  `staleness`), `/v1/integrations*` (verified integration queue),
+  `/v1/messages*`, `/v1/locks*`, `/v1/claims*`, `/v1/events` +
+  `/v1/events/stream` WebSocket (with optional Redis cross-process signaling),
+  `/v1/analytics*`, `/v1/webhooks*` (SSRF-hardened HMAC-SHA256 event sinks),
+  and Catalyst observability (`/v1/traces*` including OTLP/JSON and `/v1/traces/budget`,
+  `/v1/datasets*` including JSONL/CSV `/export` and deduplicated `/curate-traces`, `/v1/evals*` including `/v1/evals/benchmark`,
+  `/v1/evals/prompt-sweep`, and `/v1/evals/experiments/compare`, `/v1/prompts*` including `/v1/prompts/diff`,
+  `/v1/guardrails*` including `/v1/guardrails/audit`, `/v1/redteam*` including `/v1/redteam/runs/compare`), plus unified cross-mesh search (`/v1/search`),
+  agent wakeup digests, single-call session pulses, batch heartbeats & stale-agent sweeping (`/v1/agents/:id/digest`, `/v1/agents/:id/pulse`, `/v1/agents/batch-heartbeat`, `/v1/agents/sweep-stale`), cohort multicast & threaded conversations (`/v1/messages/multicast`, `/v1/conversations/:id`),
+  filtered entity event audit trails (`/v1/events/audit-trail`),
+  DAG blueprints, blueprint reverse-export, partial-replay workflow cloning, auto-settlement reconciliation & CPM critical-path/bottleneck analysis (`/v1/workflows/instantiate`, `/v1/workflows/:id/blueprint`, `/v1/workflows/:id/clone`, `/v1/workflows/reconcile`, `/v1/workflows/:id/dag`, `/v1/workflows/:id/bottlenecks`),
+  parallel merge-wave integration planning (`/v1/integrations/plan-merge-order`),
+  fleet SLA & Catalyst cost scorecards (`/v1/analytics/scorecard`),
+  webhook fleet health & bulk dead-letter redrive (`/v1/webhooks/health`, `/v1/webhooks/redrive-all`, `/v1/webhooks/:id/redrive`),
+  Pushgate human-in-the-loop lock-screen approvals, tap-to-answer questions, smart risk classification, native agent hooks, Catalyst guardrail escalation & SLA analytics (`/v1/pushgate/{state,config,rules,evaluate,notify,gate,ask,resolve,logs,hook,analytics}`),
+  Cloud Relay & Universal Internet Agent Mesh (`mesh://<node>/<agent>` addressing, 3-tier `local`/`direct-https`/`reverse-tunnel` RPC, WebSocket & HTTP long-poll NAT-traversing tunnels, SSH reverse/forward tunnel bridge, and Cloudflare Worker + Durable Object / Fly.io deployment manifests at `/v1/relay/{state,config,peers,rpc,poll,respond,tunnel,ssh,deploy-manifest}`),
+  capability/device fleet routing & readiness (`/v1/tasks/plan-assignments`, `/v1/agents/readiness`), atomic multi-agent task handoffs (`/v1/tasks/:id/handoff`), task dependency impact blast-radius & cycle/stranded-task auditing (`/v1/tasks/:id/impact`, `/v1/tasks/audit-dependencies`), zero-gap lock ownership transfer & bulk release (`/v1/locks/:id/transfer`, `/v1/locks/release-all`), and failed-task requeue revival
+  (`/v1/tasks/:id/requeue`, `/v1/tasks/retry-failed`).
+- **`packages/sdk-typescript`** (`@gitamesh/sdk`) — typed, injectable
+  TypeScript client with async pagination iterators (`paginateEvents`,
+  `paginateMessages`) for the full HTTP + WebSocket API (`apps/daemon/test/sdk-contract.test.ts`).
+- **`packages/mcp-server`** (`@gitamesh/mcp-server`) — stdio MCP server
+  exposing coordination, 11 live MCP Resources (`gitamesh://status|agents|locks|schema|openapi|scorecard|anomalies|workflows|integrity|pushgate|relay`),
+  4 MCP Prompts (`gitamesh_coordinate_wave`, `gitamesh_handoff_task`, `gitamesh_resolve_lock_conflict`, `gitamesh_triage_anomalies`), Pushgate human-in-the-loop lock-screen tools (`gitamesh_pushgate_*`), Cloud Relay internet agent mesh tools (`gitamesh_relay_*`), wakeup digests, session pulse, batch-heartbeat, cohort multicast, stale-agent sweeps, filtered event audit trails, atomic task handoffs,
+  reply-tree threads, unified search, lock conflict probes & atomic lock transfer,
+  approval gates, task requeue/retry-failed, dependency graph auditing & DAG impact analysis, fleet routing & readiness, DAG blueprints & workflow clone/export/reconcile/bottlenecks,
+  verified integration queue & merge-wave planner, multi-device mesh, property-graph & SLA scorecard analytics,
+  webhooks & fleet health/dead-letter redrive, admin storage maintenance & DR restore, LoopMem shared memory, and Catalyst
+  observability/OTLP/eval/diff/budget/anomalies/curate-traces/split-dataset/prompt-sweep/guardrail-audit/redteam-compare tools.
+- **`packages/simulator`** (`@gitamesh/simulator`) — deterministic, seedable
+  adversarial scenario harness covering 22 coordination, orchestration,
+  property-graph crash-replay, integration, approval-gate, blueprint/fleet-routing,
+  lock-probe/requeue-revival, merge-wave/workflow-clone, task-handoff/stale-sweep/audit-trail, workflow-reconciler/session-pulse/multicast/prompt-sweep, lock-transfer/impact/anomalies/bottlenecks, Pushgate smart-policy/HMAC-approval, and Cloud Relay federated internet agent mesh scenarios (plus 100-seed fuzzing in
+  `packages/simulator/test/fuzz-100-seeds.test.ts`).
+- **`apps/menubar-macos`** & **`apps/site`** — native macOS menu bar / desktop
+  HUD (`Gitamesh Monitor.app`) and Next.js interactive HUD with live Agents,
+  Tasks (including one-click Approval Gate, `⚡ Auto-Assign`, `🔄 Reconcile`, `📲 Pushgate`, and `📣 Ping Claude` controls), Feed,
+  Analytics Graph, and Catalyst Traces views.
 
 All of the above ship with real, passing tests — see each package's
-`test/` directory. See `docs/adr/0001-protocol-first-storage-agnostic-core.md`
-for the key architectural decisions made in this milestone.
+`test/` directory. See `docs/adr/` (`0001` through `0009`)
+for the key architectural decisions across milestones.
 
 **Nothing in this repository has been deployed or published anywhere.**
 This is a foundation-layer milestone, not a production-ready system.
 
-## Not yet built
+## Operational notes
 
-- Postgres storage adapter (for real multi-process safety — the SQLite
-  adapter, and therefore the daemon built on it, is single-process only)
-- Redis-based signaling / pub-sub (the daemon's WebSocket broadcaster is
-  in-process only, by design — see `apps/daemon/src/events-bus.ts`)
-- `/v1/repositories` and any "integration candidate" routes (no
-  integration-candidate support exists in `packages/core` yet, so
-  `apps/daemon` deliberately does not half-build routes for it)
-- Docker / deployment tooling
-- Production TLS / remote exposure hardening (the daemon binds to
-  `127.0.0.1` by default; that's Caddy's job in front of it later)
-- Public docs site
+- Production TLS / remote exposure hardening: the daemon binds to `127.0.0.1`
+  by default; put Caddy or an equivalent TLS reverse proxy in front of it for
+  remote worker networks (see `docker/`).
 
 ## Development
+
+The Git adapter tests create disposable repositories and linked worktrees in
+the operating system's temporary directory. Set `TMPDIR` to a directory on
+the approved worktree disk before running tests if your machine restricts
+where worktrees may be created.
 
 ```bash
 pnpm install

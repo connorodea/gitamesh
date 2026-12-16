@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { AgentSchema, AgentRuntimeSchema } from "@gitamesh/protocol";
+import { AccessModeSchema, AgentSchema, AgentRuntimeSchema } from "@gitamesh/protocol";
 import type { DaemonClient } from "../internal-client.js";
 import { ToolErrorSchema, fromDaemonResult, type ToolError } from "../tool-result.js";
 
@@ -24,6 +24,13 @@ export const RegisterAgentInputSchema = z.object({
   runtime: AgentRuntimeSchema,
   capabilities: z.array(z.string()).default([]),
   namespaceId: z.string().optional(),
+  accessMode: AccessModeSchema.optional().describe(
+    "Optional agent permission mode (default, auto_edit, plan, full_access).",
+  ),
+  metadata: z
+    .record(z.string(), z.unknown())
+    .optional()
+    .describe("Optional agent metadata (e.g. custom binary_path, args, raw_prompt)."),
 });
 export type RegisterAgentInput = z.infer<typeof RegisterAgentInputSchema>;
 
@@ -41,12 +48,15 @@ export async function handleRegisterAgent(
   input: RegisterAgentInput,
   client: DaemonClient,
 ): Promise<RegisterAgentOutput> {
+  const metadata: Record<string, unknown> = { ...(input.metadata ?? {}) };
+  if (input.agentId) metadata.requested_agent_id = input.agentId;
   const result = await client.registerAgent({
     namespace_id: input.namespaceId,
     display_name: input.displayName,
     runtime: input.runtime,
     capabilities: input.capabilities,
-    metadata: input.agentId ? { requested_agent_id: input.agentId } : {},
+    ...(input.accessMode ? { access_mode: input.accessMode } : {}),
+    metadata,
   });
   return fromDaemonResult(result, (data) => {
     const { agent, replayed } = data as { agent: unknown; replayed: boolean };

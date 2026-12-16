@@ -60,16 +60,10 @@ parsing would be the wrong coupling for a small MCP adapter. Instead
 `src/config.ts` re-implements the same minimal parser against the same
 file, documented in that file's own header.
 
-**Known cross-package inconsistency (not this package's to fix):**
-`packages/cli/src/config.ts`'s own default daemon URL is
-`http://127.0.0.1:4477`, documented in its own source as a placeholder
-chosen before `apps/daemon` had a committed HTTP entry point. The daemon's
-actual default (`GITAMESH_PORT`, see `apps/daemon/README.md`) is `8787`.
-This package's default matches the **daemon's real default** (`8787`), not
-the CLI's stale placeholder. If you run both the CLI and this MCP server
-against the same daemon without setting an explicit URL, they currently
-disagree — set `GITAMESH_URL`/`GITAMESH_DAEMON_URL` explicitly (or fix the
-CLI's default) to avoid that.
+The default daemon URL (`http://127.0.0.1:8787`) matches both the
+daemon's real default (`GITAMESH_PORT`, see `apps/daemon/README.md`) and
+`packages/cli`'s `DEFAULT_DAEMON_URL`, so the CLI and this MCP server talk
+to the same daemon without extra configuration.
 
 ## Tools
 
@@ -98,7 +92,26 @@ CLI's default) to avoid that.
 | `gitamesh_list_locks` | Active path locks with holder and paths; optional `repositoryId` / `agentId`. |
 | `gitamesh_heartbeat_lock` | Renews a path lock you hold. An expired lock returns `ok:false`; acquire again. |
 | `gitamesh_release_lock` | Releases a path lock you hold. The record is kept. |
-| `gitamesh_enqueue_integration` | **Not supported yet.** `apps/daemon` has no integration-candidate lifecycle (`packages/core` has no state machine for it; `packages/protocol`'s `IntegrationState` enum is unconsumed by any route). This tool stays **registered** — so the gap is discoverable via MCP tool listing — and always returns `{ ok: true, supported: false, reason: "..." }` rather than calling a nonexistent endpoint or silently disappearing. |
+| `gitamesh_enqueue_integration` | Enqueues a completed task's branch into `/v1/integrations` (`{ repositoryId, taskId, sourceBranch?, targetBranch?, notes?, changedPaths? }`). |
+| `gitamesh_list_integrations` | Lists integration candidates (`{ repositoryId?, status?, taskId? }`). |
+| `gitamesh_verify_integration` | Verifies an integration candidate via read-only `git merge-tree` (when `outcome` omitted) or an explicit outcome. |
+| `gitamesh_resolve_integration` | Resolves a candidate to `integrated`, `rejected`, or `queued`, automatically marking overlapping `ready` siblings `stale`. |
+| `gitamesh_dispatch_subtasks` | Atomically creates 1–100 child tasks under a parent (`POST /v1/tasks/:id/dispatch`). |
+| `gitamesh_get_subtask_results` | Reads fan-in counts, outcome, and per-subtask results (`GET /v1/tasks/:id/subtasks`). |
+| `gitamesh_wait_for_subtasks` | Long-polls until subtasks settle (`all` / `any` / `failFast`) or `timeoutMs` elapses. |
+| `gitamesh_cancel_subtasks` | Cancels every unsettled child task (including running ones) under a parent. |
+| `gitamesh_register_device` / `gitamesh_list_devices` / `gitamesh_heartbeat_device` | Multi-device worker registration, capability filtering, and heartbeats (`/v1/devices*`). |
+| `gitamesh_request_task_approval` / `gitamesh_approve_task` / `gitamesh_reject_task_approval` | Human & lead-agent approval gates (`awaiting_approval` -> `resume`/`complete` or `rework`/`requeue`/`cancel`). |
+| `gitamesh_instantiate_workflow` / `gitamesh_get_workflow_dag` / `gitamesh_plan_task_assignments` | Declarative DAG workflow blueprint instantiation, critical-path/bottleneck analysis, and capability-aware fleet auto-assignment planning. |
+| `gitamesh_sweep_overdue_tasks` | Evaluates non-settled tasks past `deadline_at` (`warn_only` or `auto_cancel`) with optional escalation alerts. |
+| `gitamesh_analytics_project` / `gitamesh_ingest_conversation` / `gitamesh_analytics_summary` / `gitamesh_analytics_graph` / `gitamesh_analytics_patterns` | Event-sourced coordination & conversation property-graph projection and bottleneck analytics. |
+| `gitamesh_create_webhook` / `gitamesh_list_webhooks` / `gitamesh_get_webhook` / `gitamesh_test_webhook` / `gitamesh_delete_webhook` | SSRF-hardened, HMAC-SHA256–signed outbound webhook subscriptions and delivery ledgers. |
+| `gitamesh_get_schema` / `gitamesh_admin_integrity` / `gitamesh_admin_compact` / `gitamesh_admin_restore` | Durable storage schema status, invariant integrity audit, cursor-safe retention compaction, and cross-backend DR snapshot restore. |
+| `gitamesh_start_trace` / `gitamesh_end_trace` / `gitamesh_record_span` / `gitamesh_get_trace` / `gitamesh_list_traces` / `gitamesh_evaluate_trace` / `gitamesh_export_trace_otlp` / `gitamesh_import_traces_otlp` / `gitamesh_check_trace_budget` | Catalyst agentic tracing, hierarchical spans, execution graphs, OpenTelemetry `OTLP/JSON` export/import, span-level metric evaluation, and token/cost/latency budget guardrails. |
+| `gitamesh_create_dataset` / `gitamesh_add_dataset_items` / `gitamesh_generate_synthetic_data` / `gitamesh_list_datasets` | Evaluation dataset management and synthetic Q&A / edge-case / adversarial item generation. |
+| `gitamesh_list_eval_metrics` / `gitamesh_score_output` / `gitamesh_run_evaluation` / `gitamesh_get_evaluation` / `gitamesh_compare_experiments` / `gitamesh_run_eval_benchmark` | One-shot scoring, dataset-wide evaluation experiments across 15 built-in metrics, A/B experiment regression diffing, and end-to-end Catalyst mesh coordination regression benchmarking. |
+| `gitamesh_save_prompt` / `gitamesh_compile_prompt` | Versioned prompt registry with `{{variable}}` extraction and compilation. |
+| `gitamesh_create_guardrail` / `gitamesh_check_guardrails` / `gitamesh_run_redteam` | Input/output/tool guardrails and adversarial red-team detector runs. |
 | `gitamesh_watch_events` | Returns up to `limit` events since cursor `since`, via the daemon's `GET /v1/events` — a request/response page, **not** a live subscription. See "Design notes" below for why. |
 
 Every tool's Zod input/output schema lives alongside its handler in
@@ -218,9 +231,6 @@ mode" to build here.
 
 ## What's NOT implemented (be honest about the gaps)
 
-- **`gitamesh_enqueue_integration`** always reports `supported: false` — no
-  daemon route exists for it yet (see the tools table above and
-  `src/tools/enqueue-integration.ts`'s own doc comment).
 - **`gitamesh_watch_events`** is a cursor-page poll, not a live push — see
   "Design notes" above.
 - **No global-config auto-wiring.** This package does not touch

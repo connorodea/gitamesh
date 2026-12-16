@@ -371,4 +371,107 @@ describe("two live adapters in one process do not share state", () => {
     b.saveTask(buildTask({ task_id: "b_ok" }));
     expect(b.getTask("b_ok")).toBeDefined();
   });
+
+  it("enforces partial unique index idx_one_active_attempt_per_task and preserves same-millisecond message insertion order with batched acks", () => {
+    const storage = freshStorage();
+    const now = "2026-11-09T20:00:00.000Z";
+    const exp = "2026-11-09T20:05:00.000Z";
+    storage.saveAttempt({
+      attempt_id: "att_1",
+      task_id: "task_unique_1",
+      agent_id: "agent_1",
+      workspace_session_id: "ws_1",
+      attempt_number: 1,
+      status: "running",
+      lease_id: "lease_1",
+      fencing_token: 1,
+      started_at: now,
+      heartbeat_at: now,
+      expires_at: exp,
+      completed_at: null,
+      error: null,
+    });
+
+    // Second active attempt on same task_id violates partial unique index -> 409 GitameshError
+    expect(() =>
+      storage.saveAttempt({
+        attempt_id: "att_2",
+        task_id: "task_unique_1",
+        agent_id: "agent_2",
+        workspace_session_id: "ws_2",
+        attempt_number: 2,
+        status: "running",
+        lease_id: "lease_2",
+        fencing_token: 2,
+        started_at: now,
+        heartbeat_at: now,
+        expires_at: exp,
+        completed_at: null,
+        error: null,
+      }),
+    ).toThrowError(GitameshError);
+
+    // Once att_1 completes, att_2 IS allowed
+    storage.saveAttempt({
+      attempt_id: "att_1",
+      task_id: "task_unique_1",
+      agent_id: "agent_1",
+      workspace_session_id: "ws_1",
+      attempt_number: 1,
+      status: "completed",
+      lease_id: "lease_1",
+      fencing_token: 1,
+      started_at: now,
+      heartbeat_at: now,
+      expires_at: exp,
+      completed_at: now,
+      error: null,
+    });
+    expect(() =>
+      storage.saveAttempt({
+        attempt_id: "att_2",
+        task_id: "task_unique_1",
+        agent_id: "agent_2",
+        workspace_session_id: "ws_2",
+        attempt_number: 2,
+        status: "running",
+        lease_id: "lease_2",
+        fencing_token: 2,
+        started_at: now,
+        heartbeat_at: now,
+        expires_at: exp,
+        completed_at: null,
+        error: null,
+      }),
+    ).not.toThrow();
+
+    // Same-millisecond messages where msg_9 > msg_10 lexicographically
+    storage.appendMessage({
+      message_id: "msg_9",
+      from: "agent_1",
+      to: "all",
+      repository_id: "repo_1",
+      task_id: null,
+      body: "first",
+      created_at: now,
+      acked_by: [],
+    });
+    storage.appendMessage({
+      message_id: "msg_10",
+      from: "agent_1",
+      to: "all",
+      repository_id: "repo_1",
+      task_id: null,
+      body: "second",
+      created_at: now,
+      acked_by: [],
+    });
+    storage.ackMessage("msg_9", "agent_2", now);
+    storage.ackMessage("msg_10", "agent_3", now);
+
+    const listed = storage.listMessages({ repositoryId: "repo_1" });
+    expect(listed.map((m) => m.message_id)).toEqual(["msg_9", "msg_10"]);
+    expect(listed[0]?.acked_by.map((a) => a.agent_id)).toEqual(["agent_2"]);
+    expect(listed[1]?.acked_by.map((a) => a.agent_id)).toEqual(["agent_3"]);
+  });
 });

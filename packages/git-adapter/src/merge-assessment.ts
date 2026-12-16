@@ -1,4 +1,4 @@
-import { runGitAllowNonZero } from "./exec.js";
+import { assertSafeGitRef, runGitAllowNonZero } from "./exec.js";
 
 export type MergeAssessment = "ready" | "conflicted" | "stale";
 
@@ -44,6 +44,8 @@ export async function assessMergeConflict(
   targetBranch: string,
   sourceBranch: string,
 ): Promise<MergeAssessment> {
+  assertSafeGitRef(targetBranch, "targetBranch");
+  assertSafeGitRef(sourceBranch, "sourceBranch");
   const targetResolved = await resolvesToCommit(cwd, targetBranch);
   const sourceResolved = await resolvesToCommit(cwd, sourceBranch);
   if (!targetResolved || !sourceResolved) {
@@ -71,6 +73,12 @@ export async function assessMergeConflict(
 }
 
 async function resolvesToCommit(cwd: string, ref: string): Promise<boolean> {
-  const result = await runGitAllowNonZero(cwd, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]);
+  const result = await runGitAllowNonZero(cwd, [
+    "rev-parse",
+    "--verify",
+    "--quiet",
+    "--end-of-options",
+    `${ref}^{commit}`,
+  ]);
   return result.code === 0;
 }

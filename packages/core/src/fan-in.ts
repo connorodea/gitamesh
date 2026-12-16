@@ -85,8 +85,13 @@ export function evaluateFanIn(
   const changed: Task[] = [];
 
   for (const dependent of dependents) {
-    if (dependent.join_policy === "quorum") {
-      // Documented no-op — see module doc comment.
+    const hasQuorumThreshold =
+      dependent.join_policy === "quorum" &&
+      typeof dependent.quorum_count === "number" &&
+      dependent.quorum_count > 0;
+
+    if (dependent.join_policy === "quorum" && !hasQuorumThreshold) {
+      // Documented no-op when quorum_count is omitted/null — see module doc comment.
       continue;
     }
 
@@ -94,17 +99,16 @@ export function evaluateFanIn(
       (depId) => storage.getTask(depId)?.status,
     );
 
-    const allCompleted =
-      depStatuses.length > 0 && depStatuses.every((s) => s === "completed");
-    const anyCompleted = depStatuses.some((s) => s === "completed");
-    const allNeverComplete =
-      depStatuses.length > 0 &&
-      depStatuses.every(
-        (s) => s !== undefined && NEVER_COMPLETES_STATES.has(s),
-      );
-    const anyNeverComplete = depStatuses.some(
+    const completedCount = depStatuses.filter((s) => s === "completed").length;
+    const neverCompleteCount = depStatuses.filter(
       (s) => s !== undefined && NEVER_COMPLETES_STATES.has(s),
-    );
+    ).length;
+    const allCompleted =
+      depStatuses.length > 0 && completedCount === depStatuses.length;
+    const anyCompleted = completedCount > 0;
+    const allNeverComplete =
+      depStatuses.length > 0 && neverCompleteCount === depStatuses.length;
+    const anyNeverComplete = neverCompleteCount > 0;
 
     let target: TaskState | undefined;
     if (dependent.join_policy === "all") {
@@ -117,6 +121,13 @@ export function evaluateFanIn(
       if (anyCompleted) {
         target = "queued";
       } else if (allNeverComplete) {
+        target = "dead_letter";
+      }
+    } else if (hasQuorumThreshold && dependent.quorum_count != null) {
+      const maxPossibleCompletions = depStatuses.length - neverCompleteCount;
+      if (completedCount >= dependent.quorum_count) {
+        target = "queued";
+      } else if (maxPossibleCompletions < dependent.quorum_count) {
         target = "dead_letter";
       }
     }

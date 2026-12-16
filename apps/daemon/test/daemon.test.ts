@@ -38,6 +38,16 @@ describe("health endpoints require no auth", () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: "ok" });
   });
+
+  it("answers CORS preflight OPTIONS and sets Access-Control-Allow-Origin on responses", async () => {
+    const preflight = await built.app.inject({
+      method: "OPTIONS",
+      url: "/v1/messages",
+    });
+    expect(preflight.statusCode).toBe(204);
+    expect(preflight.headers["access-control-allow-origin"]).toBe("*");
+    expect(preflight.headers["access-control-allow-methods"]).toContain("POST");
+  });
 });
 
 describe("auth", () => {
@@ -78,10 +88,36 @@ describe("full task lifecycle round trip", () => {
       method: "POST",
       url: "/v1/agents",
       headers: auth(admin),
-      payload: { display_name: "test-agent", runtime: "custom" },
+      payload: {
+        display_name: "test-agent",
+        runtime: "custom",
+        access_mode: "full_access",
+      },
     });
     expect(agentRes.statusCode).toBe(201);
+    expect(agentRes.json().agent.access_mode).toBe("full_access");
     const agentId = agentRes.json().agent.agent_id as string;
+
+    const listAgentsRes = await built.app.inject({
+      method: "GET",
+      url: "/v1/agents",
+      headers: auth(admin),
+    });
+    expect(listAgentsRes.statusCode).toBe(200);
+    expect(listAgentsRes.json().agents[0].access_mode).toBe("full_access");
+
+    const patchAgentRes = await built.app.inject({
+      method: "PATCH",
+      url: `/v1/agents/${agentId}`,
+      headers: auth(admin),
+      payload: {
+        access_mode: "plan",
+        status: "online",
+      },
+    });
+    expect(patchAgentRes.statusCode).toBe(200);
+    expect(patchAgentRes.json().agent.access_mode).toBe("plan");
+    expect(patchAgentRes.json().agent.status).toBe("online");
 
     const taskRes = await built.app.inject({
       method: "POST",
@@ -249,46 +285,39 @@ describe("GET /metrics", () => {
 
 describe("WebSocket event stream", () => {
   it("streams task lifecycle events live, then replays with no gaps on reconnect", async () => {
-    await built.app.listen({ host: "127.0.0.1", port: 0 });
-    const address = built.app.server.address();
-    if (typeof address !== "object" || address === null) {
-      throw new Error("expected server to listen on a TCP address");
-    }
-    const baseUrl = `ws://127.0.0.1:${address.port}`;
-    const httpBaseUrl = `http://127.0.0.1:${address.port}`;
+    await built.app.ready();
     const admin = token(["admin"]);
 
-    const ws = new WebSocket(`${baseUrl}/v1/events/stream?since=0`, {
+    const ws = await built.app.injectWS("/v1/events/stream?since=0", {
       headers: auth(admin),
     });
     const received: { event_type: string; cursor: number }[] = [];
-    await new Promise<void>((resolve, reject) => {
-      ws.on("open", () => resolve());
-      ws.on("error", reject);
-    });
-    ws.on("message", (data) => {
+    ws.on("message", (data: Buffer | string) => {
       received.push(JSON.parse(data.toString()));
     });
 
-    // Drive activity over plain HTTP while the socket is connected.
-    const taskRes = await fetch(`${httpBaseUrl}/v1/tasks`, {
+    // Drive activity over Fastify inject while the WebSocket is connected.
+    const taskRes = await built.app.inject({
       method: "POST",
-      headers: { ...auth(admin), "content-type": "application/json" },
-      body: JSON.stringify({ repository_id: "repo_ws", title: "WS task" }),
+      url: "/v1/tasks",
+      headers: auth(admin),
+      payload: { repository_id: "repo_ws", title: "WS task" },
     });
-    const taskId = (await taskRes.json()).task.task_id as string;
+    const taskId = taskRes.json().task.task_id as string;
 
-    const claimRes = await fetch(`${httpBaseUrl}/v1/tasks/${taskId}/claim`, {
+    const claimRes = await built.app.inject({
       method: "POST",
-      headers: { ...auth(admin), "content-type": "application/json" },
-      body: JSON.stringify({ agentId: "agent-ws", workspaceSessionId: "ws-ws", requiredResources: [] }),
+      url: `/v1/tasks/${taskId}/claim`,
+      headers: auth(admin),
+      payload: { agentId: "agent-ws", workspaceSessionId: "ws-ws", requiredResources: [] },
     });
-    const { attempt, fencingToken } = await claimRes.json();
+    const { attempt, fencingToken } = claimRes.json();
 
-    await fetch(`${httpBaseUrl}/v1/tasks/${taskId}/complete`, {
+    await built.app.inject({
       method: "POST",
-      headers: { ...auth(admin), "content-type": "application/json" },
-      body: JSON.stringify({ attemptId: attempt.attempt_id, fencingToken }),
+      url: `/v1/tasks/${taskId}/complete`,
+      headers: auth(admin),
+      payload: { attemptId: attempt.attempt_id, fencingToken },
     });
 
     // Give the broadcaster a tick to deliver everything over the socket.
@@ -303,38 +332,380 @@ describe("WebSocket event stream", () => {
     expect(eventTypes.indexOf("task.claimed")).toBeLessThan(eventTypes.indexOf("attempt.completed"));
 
     const lastCursor = received[received.length - 1]!.cursor;
-    ws.close();
+    ws.terminate();
     await new Promise((resolve) => setTimeout(resolve, 50));
 
     // Reconnect from the last cursor we saw and generate one more event.
-    const ws2 = new WebSocket(`${baseUrl}/v1/events/stream?since=${lastCursor}`, {
+    const ws2 = await built.app.injectWS(`/v1/events/stream?since=${lastCursor}`, {
       headers: auth(admin),
     });
     const received2: { event_type: string }[] = [];
-    await new Promise<void>((resolve, reject) => {
-      ws2.on("open", () => resolve());
-      ws2.on("error", reject);
-    });
-    ws2.on("message", (data) => {
+    ws2.on("message", (data: Buffer | string) => {
       received2.push(JSON.parse(data.toString()));
     });
 
-    const taskRes2 = await fetch(`${httpBaseUrl}/v1/tasks`, {
+    await built.app.inject({
       method: "POST",
-      headers: { ...auth(admin), "content-type": "application/json" },
-      body: JSON.stringify({ repository_id: "repo_ws", title: "second task" }),
+      url: "/v1/tasks",
+      headers: auth(admin),
+      payload: { repository_id: "repo_ws", title: "second task" },
     });
-    await taskRes2.json();
 
     await new Promise((resolve) => setTimeout(resolve, 150));
 
     // Nothing before `lastCursor` was skipped: the only thing that
     // happened after reconnect is the second task's creation, and it must
-    // show up. (Re-delivery of the boundary event, if any, is acceptable
-    // at-least-once semantics — see events-bus.ts — but nothing is
-    // missing.)
+    // show up.
     expect(received2.map((e) => e.event_type)).toContain("task.created");
 
-    ws2.close();
+    ws2.terminate();
   });
 });
+
+describe("agent runner & runtimes endpoints", () => {
+  it("GET /v1/runtimes lists discovered CLI runtimes and active_executions", async () => {
+    const admin = token(["admin"]);
+    const res = await built.app.inject({
+      method: "GET",
+      url: "/v1/runtimes",
+      headers: auth(admin),
+    });
+    expect(res.statusCode).toBe(200);
+    const body = res.json();
+    expect(Array.isArray(body.runtimes)).toBe(true);
+    expect(Array.isArray(body.active_executions)).toBe(true);
+    const runtimeNames = body.runtimes.map((r: { runtime: string }) => r.runtime);
+    expect(runtimeNames).toEqual(
+      expect.arrayContaining(["claude-code", "codex", "gemini", "antigravity"]),
+    );
+  });
+
+  it("POST /v1/agents/:agentId/abort returns aborted: false when no active subprocess is running", async () => {
+    const admin = token(["admin"]);
+    const agentRes = await built.app.inject({
+      method: "POST",
+      url: "/v1/agents",
+      headers: auth(admin),
+      payload: {
+        display_name: "abort-test-agent",
+        runtime: "claude-code",
+        access_mode: "default",
+      },
+    });
+    const agentId = agentRes.json().agent.agent_id as string;
+
+    const abortRes = await built.app.inject({
+      method: "POST",
+      url: `/v1/agents/${agentId}/abort`,
+      headers: auth(admin),
+      payload: { reason: "unit test abort" },
+    });
+    expect(abortRes.statusCode).toBe(200);
+    expect(abortRes.json()).toEqual({ aborted: false, agent_id: agentId });
+  });
+
+  it("POST /v1/agents/:agentId/execute and POST /v1/tasks/:taskId/run execute custom agent binary_path and record reply messages", async () => {
+    const admin = token(["admin"]);
+    const agentRes = await built.app.inject({
+      method: "POST",
+      url: "/v1/agents",
+      headers: auth(admin),
+      payload: {
+        display_name: "echo-worker",
+        runtime: "custom",
+        access_mode: "auto_edit",
+        metadata: {
+          binary_path: "/bin/echo",
+          args: ["ack:"],
+          raw_prompt: true,
+        },
+      },
+    });
+    expect(agentRes.statusCode).toBe(201);
+    const agentId = agentRes.json().agent.agent_id as string;
+
+    const execRes = await built.app.inject({
+      method: "POST",
+      url: `/v1/agents/${agentId}/execute`,
+      headers: auth(admin),
+      payload: {
+        prompt: "verify custom binary execution",
+        wait: true,
+      },
+    });
+    expect(execRes.statusCode).toBe(200);
+    const execBody = execRes.json();
+    expect(execBody.execution.status).toBe("completed");
+    expect(execBody.execution.output).toContain("ack: verify custom binary execution");
+    expect(typeof execBody.execution.reply_message_id).toBe("string");
+
+    const taskRes = await built.app.inject({
+      method: "POST",
+      url: "/v1/tasks",
+      headers: auth(admin),
+      payload: {
+        repository_id: "repo_custom_exec",
+        title: "Run automated task via custom binary",
+        priority: 90,
+      },
+    });
+    expect(taskRes.statusCode).toBe(201);
+    const taskId = taskRes.json().task.task_id as string;
+
+    const runRes = await built.app.inject({
+      method: "POST",
+      url: `/v1/tasks/${taskId}/run`,
+      headers: auth(admin),
+      payload: {
+        agent_id: agentId,
+        prompt: "complete task_run_test",
+        wait: true,
+      },
+    });
+    expect(runRes.statusCode).toBe(200);
+    const runBody = runRes.json();
+    expect(runBody.execution.status).toBe("completed");
+    expect(runBody.task.status).toBe("completed");
+  });
+
+  it("POST /v1/tasks/:taskId/cancel cascades to pending children and dead-letters dependents, and validates API boundaries", async () => {
+    const admin = token(["admin"]);
+    const agentId = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/agents",
+        headers: auth(admin),
+        payload: { display_name: "boundary-worker", runtime: "claude-code" },
+      })
+    ).json().agent.agent_id as string;
+
+    const parentId = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: auth(admin),
+        payload: { repository_id: "repo_cascade", title: "Parent" },
+      })
+    ).json().task.task_id as string;
+
+    const childId = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: auth(admin),
+        payload: { repository_id: "repo_cascade", parent_task_id: parentId, title: "Child" },
+      })
+    ).json().task.task_id as string;
+
+    const depId = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: auth(admin),
+        payload: { repository_id: "repo_cascade", dependencies: [parentId], title: "Dependent" },
+      })
+    ).json().task.task_id as string;
+
+    const otherId = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: auth(admin),
+        payload: { repository_id: "repo_cascade", title: "Other" },
+      })
+    ).json().task.task_id as string;
+
+    // Cross-task attempt mismatch on /complete -> 409
+    const claimed = (
+      await built.app.inject({
+        method: "POST",
+        url: `/v1/tasks/${otherId}/claim`,
+        headers: auth(admin),
+        payload: { agentId, workspaceSessionId: "ws_1" },
+      })
+    ).json();
+    const mismatchRes = await built.app.inject({
+      method: "POST",
+      url: `/v1/tasks/${parentId}/complete`,
+      headers: auth(admin),
+      payload: {
+        attemptId: claimed.attempt.attempt_id,
+        fencingToken: claimed.attempt.fencing_token,
+      },
+    });
+    expect(mismatchRes.statusCode).toBe(409);
+
+    // Cancel parent -> child cancelled & dependent dead_letter
+    const cancelRes = await built.app.inject({
+      method: "POST",
+      url: `/v1/tasks/${parentId}/cancel`,
+      headers: auth(admin),
+    });
+    expect(cancelRes.statusCode).toBe(200);
+    expect(cancelRes.json().task.status).toBe("cancelled");
+    expect(storage.getTask(childId)?.status).toBe("cancelled");
+    expect(storage.getTask(depId)?.status).toBe("dead_letter");
+
+    // GET /v1/events invalid query -> 400
+    const badEv = await built.app.inject({
+      method: "GET",
+      url: "/v1/events?since=notanumber",
+      headers: auth(admin),
+    });
+    expect(badEv.statusCode).toBe(400);
+
+    // POST /v1/agents/:id/execute unknown agent -> 404
+    const ghostExec = await built.app.inject({
+      method: "POST",
+      url: "/v1/agents/agent_ghost/execute",
+      headers: auth(admin),
+      payload: { prompt: "hi" },
+    });
+    expect(ghostExec.statusCode).toBe(404);
+
+    // Unknown route -> RFC 9457 404 with ?token= redacted
+    const notFound = await built.app.inject({
+      method: "GET",
+      url: "/v1/does-not-exist?token=super_secret_raw_token",
+    });
+    expect(notFound.statusCode).toBe(404);
+    expect(notFound.headers["content-type"]).toContain("application/problem+json");
+    expect(notFound.body).not.toContain("super_secret_raw_token");
+    expect(notFound.body).toContain("[REDACTED]");
+  });
+
+  it("enforces admin scope on custom binary_path, strips daemon secrets from child env, sweeps stale agents, and supports quorum_count", async () => {
+    const admin = token(["admin"]);
+    const nonAdmin = token(["agent:register", "task:claim", "task:create", "task:read"]);
+
+    // 1. Non-admin cannot register or patch custom binary_path / command -> 403
+    const forbiddenReg = await built.app.inject({
+      method: "POST",
+      url: "/v1/agents",
+      headers: auth(nonAdmin),
+      payload: {
+        display_name: "rogue-worker",
+        runtime: "claude-code",
+        metadata: { binary_path: "/bin/sh" },
+      },
+    });
+    expect(forbiddenReg.statusCode).toBe(403);
+
+    const normalReg = await built.app.inject({
+      method: "POST",
+      url: "/v1/agents",
+      headers: auth(nonAdmin),
+      payload: {
+        display_name: "normal-worker",
+        runtime: "claude-code",
+      },
+    });
+    expect(normalReg.statusCode).toBe(201);
+    const normalAgentId = normalReg.json().agent.agent_id as string;
+
+    const forbiddenPatch = await built.app.inject({
+      method: "PATCH",
+      url: `/v1/agents/${normalAgentId}`,
+      headers: auth(nonAdmin),
+      payload: {
+        metadata: { command: "/bin/sh" },
+      },
+    });
+    expect(forbiddenPatch.statusCode).toBe(403);
+
+    // 2. Admin registers env-dumper agent; AgentRunner strips daemon DB/Redis/token secrets
+    const prevPg = process.env.GITAMESH_POSTGRES_URL;
+    const prevRedis = process.env.GITAMESH_REDIS_URL;
+    const prevTokFile = process.env.GITAMESH_TOKEN_FILE;
+    process.env.GITAMESH_POSTGRES_URL = "postgres://secret_user:secret_pw@localhost:5432/db";
+    process.env.GITAMESH_REDIS_URL = "redis://:secret_redis_pw@localhost:6379";
+    process.env.GITAMESH_TOKEN_FILE = "/tmp/secret-daemon.token";
+    try {
+      const envAgentRes = await built.app.inject({
+        method: "POST",
+        url: "/v1/agents",
+        headers: auth(admin),
+        payload: {
+          display_name: "env-inspector",
+          runtime: "custom",
+          metadata: {
+            binary_path: "/usr/bin/env",
+            args: [],
+            raw_prompt: true,
+          },
+        },
+      });
+      expect(envAgentRes.statusCode).toBe(201);
+      const envAgentId = envAgentRes.json().agent.agent_id as string;
+
+      const execRes = await built.app.inject({
+        method: "POST",
+        url: `/v1/agents/${envAgentId}/execute`,
+        headers: auth(admin),
+        payload: { prompt: "IGNORED_ARG=1", wait: true },
+      });
+      expect(execRes.statusCode).toBe(200);
+      const output = String(execRes.json().execution.output ?? "");
+      expect(output).toContain(`GITAMESH_AGENT_ID=${envAgentId}`);
+      expect(output).not.toContain("secret_pw");
+      expect(output).not.toContain("secret_redis_pw");
+      expect(output).not.toContain("GITAMESH_TOKEN_FILE=");
+    } finally {
+      if (prevPg === undefined) delete process.env.GITAMESH_POSTGRES_URL;
+      else process.env.GITAMESH_POSTGRES_URL = prevPg;
+      if (prevRedis === undefined) delete process.env.GITAMESH_REDIS_URL;
+      else process.env.GITAMESH_REDIS_URL = prevRedis;
+      if (prevTokFile === undefined) delete process.env.GITAMESH_TOKEN_FILE;
+      else process.env.GITAMESH_TOKEN_FILE = prevTokFile;
+    }
+
+    // 3. sweepStaleAgents transitions idle online agent with expired heartbeat to "stale"
+    const hbRes = await built.app.inject({
+      method: "POST",
+      url: `/v1/agents/${normalAgentId}/heartbeat`,
+      headers: auth(admin),
+    });
+    expect(hbRes.statusCode).toBe(200);
+    const storedAgent = storage.getAgent(normalAgentId)!;
+    storage.saveAgent({
+      ...storedAgent,
+      last_heartbeat_at: "2000-01-01T00:00:00.000Z",
+    });
+    const staled = built.sweepStaleAgents(60_000);
+    expect(staled).toContain(normalAgentId);
+    expect(storage.getAgent(normalAgentId)?.status).toBe("stale");
+
+    // 4. quorum_count creation & readiness check via /v1/tasks
+    const d1 = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: auth(admin),
+        payload: { repository_id: "repo_q", title: "dep 1" },
+      })
+    ).json().task.task_id as string;
+    const d2 = (
+      await built.app.inject({
+        method: "POST",
+        url: "/v1/tasks",
+        headers: auth(admin),
+        payload: { repository_id: "repo_q", title: "dep 2" },
+      })
+    ).json().task.task_id as string;
+    const qRes = await built.app.inject({
+      method: "POST",
+      url: "/v1/tasks",
+      headers: auth(admin),
+      payload: {
+        repository_id: "repo_q",
+        title: "quorum task",
+        dependencies: [d1, d2],
+        join_policy: "quorum",
+        quorum_count: 1,
+      },
+    });
+    expect(qRes.statusCode).toBe(201);
+    expect(qRes.json().task.quorum_count).toBe(1);
+  });
+});
+

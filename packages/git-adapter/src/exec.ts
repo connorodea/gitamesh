@@ -41,6 +41,22 @@ export class GitCommandError extends Error {
 }
 
 /**
+ * Validates that a user- or agent-supplied git ref / SHA cannot be parsed as a
+ * command-line flag (`--output=...`, `-n`, etc.) or smuggle control bytes.
+ */
+export function assertSafeGitRef(ref: string, label = "git ref"): void {
+  if (!ref || ref.trim().length === 0) {
+    throw new Error(`Invalid ${label}: value must not be empty.`);
+  }
+  if (ref.startsWith("-")) {
+    throw new Error(`Invalid ${label} "${ref}": must not start with "-".`);
+  }
+  if (ref.includes("\0") || ref.includes("\n") || ref.includes("\r")) {
+    throw new Error(`Invalid ${label}: contains control characters.`);
+  }
+}
+
+/**
  * Runs a git command and rejects (with `GitCommandError`) on any nonzero
  * exit code. Use for commands where nonzero always means failure.
  */

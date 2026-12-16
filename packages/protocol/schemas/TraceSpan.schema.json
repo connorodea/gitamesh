@@ -1,0 +1,232 @@
+{
+  "$ref": "#/definitions/TraceSpan",
+  "definitions": {
+    "TraceSpan": {
+      "type": "object",
+      "properties": {
+        "span_id": {
+          "type": "string"
+        },
+        "trace_id": {
+          "type": "string"
+        },
+        "parent_span_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "peer_agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "span_kind": {
+          "type": "string",
+          "enum": [
+            "agent",
+            "llm",
+            "tool",
+            "retrieval",
+            "guardrail",
+            "handoff",
+            "network",
+            "custom"
+          ]
+        },
+        "name": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "running",
+            "ok",
+            "error"
+          ]
+        },
+        "started_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "ended_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "anyOf": [
+            {
+              "type": "number",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "model": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "provider": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "token_usage": {
+          "type": "object",
+          "properties": {
+            "prompt_tokens": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "completion_tokens": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            },
+            "total_tokens": {
+              "type": "integer",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          "additionalProperties": false
+        },
+        "cost_usd": {
+          "type": "number",
+          "minimum": 0
+        },
+        "input": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "output": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "ground_truth": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "context": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "metrics": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1
+              },
+              "column_name": {
+                "type": "string"
+              },
+              "score": {
+                "type": "number"
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "threshold": {
+                "type": "object",
+                "properties": {
+                  "gte": {
+                    "type": "number"
+                  },
+                  "lte": {
+                    "type": "number"
+                  },
+                  "eq": {
+                    "type": "number"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "reasoning": {
+                "type": "string",
+                "default": ""
+              },
+              "evaluated_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "name",
+              "score",
+              "passed",
+              "evaluated_at"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "error": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attributes": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "span_id",
+        "trace_id",
+        "parent_span_id",
+        "agent_id",
+        "peer_agent_id",
+        "span_kind",
+        "name",
+        "status",
+        "started_at",
+        "ended_at",
+        "duration_ms",
+        "model",
+        "provider",
+        "token_usage",
+        "cost_usd",
+        "input",
+        "output",
+        "ground_truth",
+        "context",
+        "metrics",
+        "error",
+        "attributes"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

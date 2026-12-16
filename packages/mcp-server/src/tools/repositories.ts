@@ -63,3 +63,70 @@ export async function handleListRepositories(
     repositories: data.repositories as Repository[],
   }));
 }
+
+export const GetRepositoryInputSchema = z.object({
+  repositoryId: z
+    .string()
+    .min(1)
+    .describe("Repository ID or display_name to inspect."),
+});
+
+export async function handleGetRepository(
+  input: z.infer<typeof GetRepositoryInputSchema>,
+  client: DaemonClient,
+): Promise<
+  | {
+      ok: true;
+      repository: Repository;
+      tasks: unknown[];
+      locks: unknown[];
+      summary: { total_tasks: number; active_locks: number };
+    }
+  | ToolError
+> {
+  const repoResult = await client.listRepositories();
+  if (!repoResult.ok) {
+    return fromDaemonResult(repoResult, () => ({
+      ok: true as const,
+      repository: null as unknown as Repository,
+      tasks: [],
+      locks: [],
+      summary: { total_tasks: 0, active_locks: 0 },
+    }));
+  }
+  const repositories = (repoResult.data.repositories ?? []) as Repository[];
+  const found =
+    repositories.find((r) => r.repository_id === input.repositoryId) ??
+    repositories.find(
+      (r) => r.display_name.toLowerCase() === input.repositoryId.toLowerCase(),
+    );
+  if (!found) {
+    return {
+      ok: false,
+      error: {
+        type: "https://gitamesh.dev/problems/repository-not-found",
+        title: "Repository not found",
+        status: 404,
+        detail: `No repository exists with id or display_name "${input.repositoryId}".`,
+      },
+    };
+  }
+
+  const [tasksRes, locksRes] = await Promise.all([
+    client.listTasks({ repositoryId: found.repository_id }),
+    client.listLocks({ repositoryId: found.repository_id }),
+  ]);
+  const tasks = tasksRes.ok ? tasksRes.data.tasks : [];
+  const locks = locksRes.ok ? locksRes.data.locks : [];
+
+  return {
+    ok: true as const,
+    repository: found,
+    tasks,
+    locks,
+    summary: {
+      total_tasks: tasks.length,
+      active_locks: locks.length,
+    },
+  };
+}

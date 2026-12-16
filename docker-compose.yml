@@ -37,7 +37,7 @@ services:
     image: gitamesh-daemon:local
     container_name: gitamesh-daemon
     ports:
-      - "8787:8787"
+      - "${GITAMESH_SQLITE_PORT:-8787}:8787"
     environment:
       # 0.0.0.0 (not the bare-metal-default 127.0.0.1) so the daemon is
       # reachable from outside the container via the published port above.
@@ -68,7 +68,7 @@ services:
       postgres:
         condition: service_healthy
     ports:
-      - "8787:8787"
+      - "${GITAMESH_POSTGRES_DAEMON_PORT:-8788}:8787"
     environment:
       GITAMESH_BIND_HOST: "0.0.0.0"
       GITAMESH_PORT: "8787"
@@ -124,7 +124,7 @@ services:
       redis:
         condition: service_healthy
     ports:
-      - "8787:8787"
+      - "${GITAMESH_REDIS_DAEMON_PORT:-8789}:8787"
     environment:
       GITAMESH_BIND_HOST: "0.0.0.0"
       GITAMESH_PORT: "8787"

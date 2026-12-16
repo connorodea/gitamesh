@@ -1,0 +1,99 @@
+{
+  "$ref": "#/definitions/GuardrailRule",
+  "definitions": {
+    "GuardrailRule": {
+      "type": "object",
+      "properties": {
+        "guardrail_id": {
+          "type": "string"
+        },
+        "namespace_id": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "guardrail_type": {
+          "type": "string",
+          "enum": [
+            "pii_detector",
+            "secret_scanner",
+            "prompt_injection",
+            "command_safety",
+            "toxicity_filter",
+            "regex_blocklist",
+            "max_length"
+          ]
+        },
+        "stage": {
+          "type": "string",
+          "enum": [
+            "input",
+            "output",
+            "tool",
+            "both"
+          ]
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "block",
+            "mask",
+            "warn"
+          ]
+        },
+        "fail_condition": {
+          "type": "string",
+          "enum": [
+            "ANY_FAIL",
+            "ALL_FAIL"
+          ]
+        },
+        "alternate_response": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "params": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "metadata": {
+          "$ref": "#/definitions/GuardrailRule/properties/params"
+        }
+      },
+      "required": [
+        "guardrail_id",
+        "namespace_id",
+        "repository_id",
+        "name",
+        "guardrail_type",
+        "stage",
+        "action",
+        "fail_condition",
+        "alternate_response",
+        "enabled",
+        "params",
+        "created_at",
+        "metadata"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

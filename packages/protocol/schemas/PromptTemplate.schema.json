@@ -1,0 +1,76 @@
+{
+  "$ref": "#/definitions/PromptTemplate",
+  "definitions": {
+    "PromptTemplate": {
+      "type": "object",
+      "properties": {
+        "prompt_id": {
+          "type": "string"
+        },
+        "namespace_id": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1
+        },
+        "template": {
+          "type": "string",
+          "minLength": 1
+        },
+        "system_prompt": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "model_config": {
+          "type": "object",
+          "additionalProperties": {}
+        },
+        "is_active": {
+          "type": "boolean"
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "metadata": {
+          "$ref": "#/definitions/PromptTemplate/properties/model_config"
+        }
+      },
+      "required": [
+        "prompt_id",
+        "namespace_id",
+        "repository_id",
+        "name",
+        "version",
+        "template",
+        "system_prompt",
+        "variables",
+        "model_config",
+        "is_active",
+        "created_at",
+        "metadata"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

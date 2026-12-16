@@ -3,6 +3,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { GitameshError } from "@gitamesh/protocol";
 import type { StorageAdapter, StoredToken } from "@gitamesh/core";
 import type { RateLimiter } from "./rate-limit.js";
+import { enforceTenantRequestGuard } from "./tenant.js";
 
 /**
  * Opaque bearer-token auth (spec section 12, simplified for this
@@ -14,13 +15,21 @@ import type { RateLimiter } from "./rate-limit.js";
 export const SCOPES = [
   "repository:read",
   "repository:write",
+  "agent:read",
   "agent:register",
   "agent:heartbeat",
+  "device:read",
+  "device:register",
+  "device:heartbeat",
   "task:read",
   "task:create",
   "task:claim",
   "task:complete",
   "events:read",
+  "trace:read",
+  "trace:write",
+  "eval:read",
+  "eval:write",
   "admin",
 ] as const;
 export type Scope = (typeof SCOPES)[number];
@@ -68,6 +77,7 @@ export interface MintedToken {
   tokenId: string;
   rawToken: string;
   scopes: Scope[];
+  namespaces: string[] | null;
   createdAt: string;
   expiresAt: string | null;
 }
@@ -81,21 +91,24 @@ export interface MintedToken {
 export function mintToken(
   storage: StorageAdapter,
   scopes: Scope[],
-  opts?: { expiresAt?: string | null },
+  opts?: { expiresAt?: string | null; namespaces?: string[] | null },
 ): MintedToken {
   const rawToken = generateRawToken();
   const tokenId = storage.generateId("token");
   const createdAt = storage.now();
   const expiresAt = opts?.expiresAt ?? null;
+  const namespaces =
+    opts?.namespaces && opts.namespaces.length > 0 ? [...new Set(opts.namespaces)] : null;
   storage.saveToken({
     token_id: tokenId,
     token_hash: hashToken(rawToken),
     scopes,
+    ...(namespaces ? { namespaces } : {}),
     created_at: createdAt,
     expires_at: expiresAt,
     revoked_at: null,
   });
-  return { tokenId, rawToken, scopes, createdAt, expiresAt };
+  return { tokenId, rawToken, scopes, namespaces, createdAt, expiresAt };
 }
 
 export function verifyToken(
@@ -105,7 +118,10 @@ export function verifyToken(
   const record = storage.getTokenByHash(hashToken(rawToken));
   if (!record) return undefined;
   if (record.revoked_at) return undefined;
-  if (record.expires_at && new Date(record.expires_at).getTime() <= Date.now()) {
+  if (
+    record.expires_at &&
+    new Date(record.expires_at).getTime() <= new Date(storage.now()).getTime()
+  ) {
     return undefined;
   }
   return record;
@@ -129,6 +145,8 @@ declare module "fastify" {
   interface FastifyRequest {
     authTokenId?: string;
     authScopes?: Scope[];
+    /** Non-null when authenticated by a non-admin tenant-restricted token. */
+    authNamespaces?: string[] | null;
   }
 }
 
@@ -141,7 +159,7 @@ declare module "fastify" {
 export function requireScope(
   storage: StorageAdapter,
   requiredScope: Scope,
-  options?: { rateLimiter?: RateLimiter },
+  options?: { rateLimiter?: RateLimiter; additionalAcceptedScopes?: Scope[] },
 ) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
     const rawToken = extractBearerToken(request);
@@ -156,7 +174,8 @@ export function requireScope(
       reply.code(err.status).type("application/problem+json").send(err.toProblemDetails());
       return reply;
     }
-    if (!record.scopes.includes(requiredScope) && !record.scopes.includes("admin")) {
+    const accepted = [requiredScope, "admin", ...(options?.additionalAcceptedScopes ?? [])];
+    if (!accepted.some((scope) => record.scopes.includes(scope))) {
       const err = forbidden(
         `Token ${record.token_id} lacks required scope "${requiredScope}".`,
         requiredScope,
@@ -178,5 +197,15 @@ export function requireScope(
     }
     request.authTokenId = record.token_id;
     request.authScopes = record.scopes as Scope[];
+    request.authNamespaces =
+      !record.scopes.includes("admin") && record.namespaces && record.namespaces.length > 0
+        ? record.namespaces
+        : null;
+
+    const tenantErr = enforceTenantRequestGuard(storage, request);
+    if (tenantErr) {
+      reply.code(tenantErr.status).type("application/problem+json").send(tenantErr.toProblemDetails());
+      return reply;
+    }
   };
 }

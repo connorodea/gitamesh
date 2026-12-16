@@ -24,6 +24,8 @@ import { validateResourceKey } from "@gitamesh/core";
  * problem-details error `packages/core` uses, so callers get one uniform
  * error shape regardless of which layer rejected the key.
  */
+const MAX_SYMLINK_DEPTH = 40;
+
 export async function resolveAndValidateResourceKey(
   repoRoot: string,
   resourceKey: string,
@@ -33,7 +35,7 @@ export async function resolveAndValidateResourceKey(
   const realRepoRoot = await fs.realpath(repoRoot);
   const candidatePath = path.join(realRepoRoot, canonicalKey);
 
-  const realResolvedPath = await realpathAllowingMissingLeaf(candidatePath);
+  const realResolvedPath = await realpathAllowingMissingLeaf(candidatePath, resourceKey, 0);
 
   const relative = path.relative(realRepoRoot, realResolvedPath);
   const escapesRoot =
@@ -50,16 +52,75 @@ export async function resolveAndValidateResourceKey(
 }
 
 /**
- * Resolves symlinks along `candidatePath`, tolerating a final path segment
- * that does not yet exist on disk (a resource key may name a file that
- * will be created by the task that claims it — only a REAL, existing
- * symlink hop should be able to redirect the path, not the mere absence of
- * the leaf file). Walks up to the nearest existing ancestor, realpaths
- * that, then re-appends the missing suffix.
+ * Like `resolveAndValidateResourceKey`, and additionally returns the physical
+ * symlink-resolved repo-relative path (using forward slashes) so two in-repo
+ * symlink aliases pointing to the same file normalize to one resource key.
  */
-async function realpathAllowingMissingLeaf(candidatePath: string): Promise<string> {
+export async function resolveCanonicalResourceKey(
+  repoRoot: string,
+  resourceKey: string,
+): Promise<string> {
+  const canonicalKey = validateResourceKey(resourceKey);
+  const realRepoRoot = await fs.realpath(repoRoot);
+  const candidatePath = path.join(realRepoRoot, canonicalKey);
+  const realResolvedPath = await realpathAllowingMissingLeaf(candidatePath, resourceKey, 0);
+
+  const relative = path.relative(realRepoRoot, realResolvedPath);
+  const escapesRoot =
+    relative === ".." || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative);
+
+  if (escapesRoot) {
+    throw invalidResourceKey({
+      resourceKey,
+      reason: "resolves (after symlink resolution) to a path outside the repository root",
+    });
+  }
+
+  return relative.split(path.sep).join("/");
+}
+
+/**
+ * Resolves symlinks along `candidatePath`, tolerating path segments that
+ * genuinely do not yet exist on disk (e.g. a file to be created by the task)
+ * while still following DANGLING symlinks via `lstat` + `readlink` so a
+ * symlink pointing at a non-existent path outside `repoRoot` cannot bypass
+ * validation.
+ */
+async function realpathAllowingMissingLeaf(
+  candidatePath: string,
+  originalResourceKey: string,
+  depth: number,
+): Promise<string> {
+  if (depth > MAX_SYMLINK_DEPTH) {
+    throw invalidResourceKey({
+      resourceKey: originalResourceKey,
+      reason: "exceeded maximum symbolic link resolution depth (possible symlink loop)",
+    });
+  }
+
   try {
     return await fs.realpath(candidatePath);
+  } catch (error) {
+    if (!isNotFoundError(error)) {
+      if (isLoopError(error)) {
+        throw invalidResourceKey({
+          resourceKey: originalResourceKey,
+          reason: "symbolic link loop detected",
+        });
+      }
+      throw error;
+    }
+  }
+
+  // `realpath` failed with ENOENT: check via `lstat` whether `candidatePath`
+  // itself is a dangling symlink (exists as a link, target missing).
+  try {
+    const stat = await fs.lstat(candidatePath);
+    if (stat.isSymbolicLink()) {
+      const linkTarget = await fs.readlink(candidatePath);
+      const nextCandidate = path.resolve(path.dirname(candidatePath), linkTarget);
+      return await realpathAllowingMissingLeaf(nextCandidate, originalResourceKey, depth + 1);
+    }
   } catch (error) {
     if (!isNotFoundError(error)) {
       throw error;
@@ -72,8 +133,14 @@ async function realpathAllowingMissingLeaf(candidatePath: string): Promise<strin
     return candidatePath;
   }
 
-  const realParent = await realpathAllowingMissingLeaf(parent);
-  return path.join(realParent, path.basename(candidatePath));
+  const realParent = await realpathAllowingMissingLeaf(parent, originalResourceKey, depth);
+  const combined = path.join(realParent, path.basename(candidatePath));
+  // If `realParent` redirected into another directory that actually contains a
+  // symlink named `basename(candidatePath)`, check that joined path too!
+  if (combined !== candidatePath) {
+    return await realpathAllowingMissingLeaf(combined, originalResourceKey, depth + 1);
+  }
+  return combined;
 }
 
 function isNotFoundError(error: unknown): error is NodeJS.ErrnoException {
@@ -82,5 +149,14 @@ function isNotFoundError(error: unknown): error is NodeJS.ErrnoException {
     error !== null &&
     "code" in error &&
     (error as NodeJS.ErrnoException).code === "ENOENT"
+  );
+}
+
+function isLoopError(error: unknown): error is NodeJS.ErrnoException {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    (error as NodeJS.ErrnoException).code === "ELOOP"
   );
 }

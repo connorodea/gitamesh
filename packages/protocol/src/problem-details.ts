@@ -283,3 +283,67 @@ export function invalidPathGlob(params: { path: string; reason: string }): Gitam
     extensions: { path: params.path, reason: params.reason },
   });
 }
+
+export function agentNotAvailable(params: {
+  agentId: string;
+  status: string;
+}): GitameshError {
+  return new GitameshError({
+    type: `${PROBLEM_BASE}/agent-not-available`,
+    title: "Agent not available",
+    status: 409,
+    detail: `Agent ${params.agentId} is in status "${params.status}" and cannot claim tasks.`,
+    extensions: { agent_id: params.agentId, status: params.status },
+  });
+}
+
+export function agentMissingCapabilities(params: {
+  taskId: string;
+  agentId: string;
+  missingCapabilities: string[];
+}): GitameshError {
+  return new GitameshError({
+    type: `${PROBLEM_BASE}/agent-missing-capabilities`,
+    title: "Agent lacks required capabilities",
+    status: 409,
+    detail: `Agent ${params.agentId} lacks required capabilities for task ${params.taskId}: ${params.missingCapabilities.join(", ")}.`,
+    extensions: {
+      task_id: params.taskId,
+      agent_id: params.agentId,
+      missing_capabilities: params.missingCapabilities,
+    },
+  });
+}
+
+export function integrationNotFound(integrationId: string): GitameshError {
+  return new GitameshError({
+    type: `${PROBLEM_BASE}/integration-not-found`,
+    title: "Integration candidate not found",
+    status: 404,
+    detail: `No integration candidate exists with id ${integrationId}.`,
+    extensions: { integration_id: integrationId },
+  });
+}
+
+export function integrationConflict(params: {
+  integrationId: string;
+  repositoryId: string;
+  targetBranch: string;
+  conflictingIntegrationId?: string;
+  detail?: string;
+}): GitameshError {
+  return new GitameshError({
+    type: `${PROBLEM_BASE}/integration-conflict`,
+    title: "Integration target conflict",
+    status: 409,
+    detail:
+      params.detail ??
+      `Integration ${params.integrationId} conflicts with active integration ${params.conflictingIntegrationId ?? "unknown"} on ${params.repositoryId}:${params.targetBranch}.`,
+    extensions: {
+      integration_id: params.integrationId,
+      repository_id: params.repositoryId,
+      target_branch: params.targetBranch,
+      conflicting_integration_id: params.conflictingIntegrationId,
+    },
+  });
+}

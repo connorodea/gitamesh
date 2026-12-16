@@ -66,3 +66,41 @@ export async function handleWatchEvents(
     };
   });
 }
+
+export const GetAuditTrailInputSchema = z.object({
+  since: z.number().int().nonnegative().optional(),
+  limit: z.number().int().min(1).max(1000).optional(),
+  namespaceId: z.string().min(1).optional(),
+  repositoryId: z.string().min(1).optional(),
+  workflowId: z.string().min(1).optional(),
+  taskId: z.string().min(1).optional(),
+  attemptId: z.string().min(1).optional(),
+  agentId: z.string().min(1).optional(),
+  correlationId: z.string().min(1).optional(),
+  eventType: z.string().min(1).optional(),
+  eventTypePrefix: z
+    .string()
+    .min(1)
+    .optional()
+    .describe("Filter events whose event_type starts with this prefix (e.g. 'task.', 'lock.')."),
+});
+
+export async function handleGetAuditTrail(
+  input: z.infer<typeof GetAuditTrailInputSchema>,
+  client: DaemonClient,
+): Promise<Record<string, unknown> | ToolError> {
+  const res = await client.getAuditTrail({
+    since: input.since,
+    limit: input.limit,
+    namespaceId: input.namespaceId,
+    repositoryId: input.repositoryId,
+    workflowId: input.workflowId,
+    taskId: input.taskId,
+    attemptId: input.attemptId,
+    agentId: input.agentId,
+    correlationId: input.correlationId,
+    eventType: input.eventType,
+    eventTypePrefix: input.eventTypePrefix,
+  });
+  return fromDaemonResult(res, (data) => ({ ok: true as const, ...data }));
+}

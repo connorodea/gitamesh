@@ -1,0 +1,96 @@
+{
+  "$ref": "#/definitions/IntegrationCandidate",
+  "definitions": {
+    "IntegrationCandidate": {
+      "type": "object",
+      "properties": {
+        "integration_id": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": "string"
+        },
+        "task_id": {
+          "type": "string"
+        },
+        "source_branch": {
+          "type": "string"
+        },
+        "target_branch": {
+          "type": "string"
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "claimed",
+            "verifying",
+            "ready",
+            "conflicted",
+            "stale",
+            "integrated",
+            "rejected",
+            "failed"
+          ]
+        },
+        "claimed_by_agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "notes": {
+          "type": "string"
+        },
+        "changed_paths": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "conflict_reason": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updated_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completed_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "integration_id",
+        "repository_id",
+        "task_id",
+        "source_branch",
+        "target_branch",
+        "status",
+        "claimed_by_agent_id",
+        "notes",
+        "changed_paths",
+        "conflict_reason",
+        "created_at",
+        "updated_at",
+        "completed_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

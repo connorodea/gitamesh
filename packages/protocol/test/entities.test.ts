@@ -1,14 +1,28 @@
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   TaskSchema,
   AgentSchema,
+  DeviceSchema,
+  IntegrationCandidateSchema,
   EventEnvelopeSchema,
   ResourceClaimSchema,
   TASK_STATES,
   ATTEMPT_STATES,
   AGENT_STATES,
+  DEVICE_STATES,
   INTEGRATION_STATES,
+  ACCESS_MODES,
+  AccessModeSchema,
+  ACCESS_MODE_DESCRIPTORS,
+  nextAccessMode,
 } from "../src/entities.js";
+import {
+  AgentTraceSchema,
+  GuardrailRuleSchema,
+} from "../src/catalyst.js";
 
 describe("protocol schemas", () => {
   it("accepts a minimal valid Task and preserves nullable id fields", () => {
@@ -125,5 +139,128 @@ describe("protocol schemas", () => {
     expect(ATTEMPT_STATES).toContain("rejected_stale");
     expect(AGENT_STATES).toContain("draining");
     expect(INTEGRATION_STATES).toContain("conflicted");
+  });
+
+  it("defines access modes including full_access (bypass permissions) and cycles with nextAccessMode", () => {
+    expect(ACCESS_MODES).toEqual(["default", "auto_edit", "plan", "full_access"]);
+    expect(AccessModeSchema.parse("full_access")).toBe("full_access");
+    expect(ACCESS_MODE_DESCRIPTORS.full_access).toEqual({
+      mode: "full_access",
+      label: "Full access",
+      description: "Unrestricted access to the internet and any file on your computer",
+      bypassPermissions: true,
+    });
+    expect(nextAccessMode("default")).toBe("auto_edit");
+    expect(nextAccessMode("auto_edit")).toBe("plan");
+    expect(nextAccessMode("plan")).toBe("full_access");
+    expect(nextAccessMode("full_access")).toBe("default");
+  });
+
+  it("validates Device, IntegrationCandidate, Task.quorum_count, and Catalyst schemas", () => {
+    const now = new Date().toISOString();
+    expect(DEVICE_STATES).toContain("online");
+    const dev = DeviceSchema.parse({
+      device_id: "device_1",
+      namespace_id: "default",
+      hostname: "mac-studio.local",
+      display_name: "Mac Studio",
+      capabilities: ["gpu", "mlx"],
+      status: "online",
+      agent_id: "agent_1",
+      last_heartbeat_at: now,
+      created_at: now,
+      metadata: {},
+    });
+    expect(dev.device_id).toBe("device_1");
+
+    const ic = IntegrationCandidateSchema.parse({
+      integration_id: "int_1",
+      repository_id: "repo_1",
+      task_id: "task_1",
+      source_branch: "feat/a",
+      target_branch: "main",
+      status: "ready",
+      claimed_by_agent_id: "agent_1",
+      notes: "verified clean",
+      changed_paths: ["src/a.ts"],
+      conflict_reason: null,
+      created_at: now,
+      updated_at: now,
+      completed_at: null,
+    });
+    expect(ic.status).toBe("ready");
+
+    const trace = AgentTraceSchema.parse({
+      trace_id: "trace_1",
+      namespace_id: "default",
+      repository_id: "repo_1",
+      workflow_id: "wf_1",
+      task_id: "task_1",
+      attempt_id: null,
+      agent_id: "agent_1",
+      runtime: "antigravity",
+      name: "test-trace",
+      tracer_type: "agentic",
+      status: "completed",
+      started_at: now,
+      ended_at: now,
+      duration_ms: 12,
+      input: "hi",
+      output: "hello",
+      ground_truth: null,
+      context: [],
+      token_usage: { prompt_tokens: 2, completion_tokens: 3, total_tokens: 5 },
+      total_cost_usd: 0.001,
+      metrics: [],
+      error: null,
+      metadata: {},
+    });
+    expect(trace.token_usage.total_tokens).toBe(5);
+
+    const rule = GuardrailRuleSchema.parse({
+      guardrail_id: "gr_1",
+      namespace_id: "default",
+      repository_id: null,
+      name: "secret-scan",
+      guardrail_type: "secret_scanner",
+      stage: "both",
+      action: "block",
+      fail_condition: "ANY_FAIL",
+      alternate_response: null,
+      enabled: true,
+      params: {},
+      created_at: now,
+      metadata: {},
+    });
+    expect(rule.guardrail_type).toBe("secret_scanner");
+  });
+
+  it("keeps generated JSON Schema files in sync with Task.quorum_count, Device, IntegrationCandidate, and Catalyst", () => {
+    const schemasDir = join(dirname(fileURLToPath(import.meta.url)), "..", "schemas");
+    const taskJson = JSON.parse(readFileSync(join(schemasDir, "Task.schema.json"), "utf8"));
+    expect(taskJson.definitions.Task.properties.quorum_count).toBeDefined();
+
+    for (const schemaName of [
+      "Device",
+      "IntegrationCandidate",
+      "Workflow",
+      "Worktree",
+      "WorkspaceSession",
+      "AgentTrace",
+      "TraceSpan",
+      "EvalDataset",
+      "EvalExperiment",
+      "PromptTemplate",
+      "GuardrailRule",
+      "RedTeamRun",
+      "GraphNode",
+      "GraphEdge",
+      "GraphCheckpoint",
+      "WebhookSubscription",
+      "WebhookDelivery",
+    ]) {
+      const parsed = JSON.parse(readFileSync(join(schemasDir, `${schemaName}.schema.json`), "utf8"));
+      expect(parsed.definitions[schemaName]).toBeDefined();
+    }
   });
 });

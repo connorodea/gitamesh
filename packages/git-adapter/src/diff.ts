@@ -1,4 +1,4 @@
-import { runGit } from "./exec.js";
+import { assertSafeGitRef, runGit } from "./exec.js";
 
 /**
  * Repo-relative paths changed between `baseSha` and `headSha` (exclusive
@@ -12,7 +12,14 @@ export async function getChangedPaths(
   baseSha: string,
   headSha: string,
 ): Promise<string[]> {
-  const result = await runGit(cwd, ["diff", "--name-only", `${baseSha}..${headSha}`]);
+  assertSafeGitRef(baseSha, "baseSha");
+  assertSafeGitRef(headSha, "headSha");
+  const result = await runGit(cwd, [
+    "diff",
+    "--name-only",
+    "--end-of-options",
+    `${baseSha}..${headSha}`,
+  ]);
   return result.stdout
     .split("\n")
     .map((line) => line.trim())
@@ -21,6 +28,8 @@ export async function getChangedPaths(
 
 /** The merge base (best common ancestor) of two commit-ish refs `a` and `b`. */
 export async function getMergeBase(cwd: string, a: string, b: string): Promise<string> {
-  const result = await runGit(cwd, ["merge-base", a, b]);
+  assertSafeGitRef(a, "ref a");
+  assertSafeGitRef(b, "ref b");
+  const result = await runGit(cwd, ["merge-base", "--end-of-options", a, b]);
   return result.stdout.trim();
 }

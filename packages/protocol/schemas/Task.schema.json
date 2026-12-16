@@ -63,6 +63,17 @@
             "quorum"
           ]
         },
+        "quorum_count": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "exclusiveMinimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "base_sha": {
           "type": [
             "string",

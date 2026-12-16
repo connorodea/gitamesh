@@ -1,7 +1,33 @@
+import { z } from "zod";
 import type { FastifyInstance } from "fastify";
-import type { StorageAdapter, EventWithCursor } from "@gitamesh/core";
+import {
+  queryEntityAuditTrail,
+  type EventWithCursor,
+  type StorageAdapter,
+} from "@gitamesh/core";
 import { requireScope } from "../auth.js";
+import { sendInvalidRequest } from "../collab.js";
 import type { EventBroadcaster } from "../events-bus.js";
+
+const EventsQuery = z.object({
+  since: z.coerce.number().int().min(0).default(0),
+  repositoryId: z.string().min(1).optional(),
+  limit: z.coerce.number().int().min(1).max(1000).default(200),
+});
+
+const AuditTrailQuery = z.object({
+  since: z.coerce.number().int().min(0).default(0),
+  limit: z.coerce.number().int().min(1).max(1000).default(200),
+  namespaceId: z.string().min(1).optional(),
+  repositoryId: z.string().min(1).optional(),
+  workflowId: z.string().min(1).optional(),
+  taskId: z.string().min(1).optional(),
+  attemptId: z.string().min(1).optional(),
+  agentId: z.string().min(1).optional(),
+  correlationId: z.string().min(1).optional(),
+  eventType: z.string().min(1).optional(),
+  eventTypePrefix: z.string().min(1).optional(),
+});
 
 export function registerEventRoutes(
   app: FastifyInstance,
@@ -11,19 +37,56 @@ export function registerEventRoutes(
   app.get(
     "/v1/events",
     { preHandler: requireScope(storage, "events:read") },
-    async (request) => {
-      const query = request.query as {
-        since?: string;
-        repositoryId?: string;
-        limit?: string;
-      };
-      const since = query.since ? Number(query.since) : 0;
-      const limit = query.limit ? Number(query.limit) : 200;
-      const { events, nextCursor } = storage.listEventsSince(since, {
-        repositoryId: query.repositoryId,
-        limit,
+    async (request, reply) => {
+      const parsed = EventsQuery.safeParse(request.query);
+      if (!parsed.success) return sendInvalidRequest(reply, parsed.error);
+      const { events, nextCursor } = storage.listEventsSince(parsed.data.since, {
+        repositoryId: parsed.data.repositoryId,
+        limit: parsed.data.limit,
       });
       return { events, nextCursor };
+    },
+  );
+
+  app.get(
+    "/v1/events/audit-trail",
+    {
+      preHandler: requireScope(storage, "events:read", {
+        additionalAcceptedScopes: ["task:read", "repository:read"],
+      }),
+    },
+    async (request, reply) => {
+      const parsed = AuditTrailQuery.safeParse(request.query ?? {});
+      if (!parsed.success) return sendInvalidRequest(reply, parsed.error);
+
+      if (
+        request.authNamespaces &&
+        request.authNamespaces.length > 0 &&
+        parsed.data.namespaceId &&
+        !request.authNamespaces.includes(parsed.data.namespaceId)
+      ) {
+        return reply.code(403).type("application/problem+json").send({
+          type: "https://gitamesh.dev/problems/tenant-forbidden",
+          title: "Forbidden for tenant namespace",
+          status: 403,
+          detail: `Token is not authorized for namespace "${parsed.data.namespaceId}".`,
+        });
+      }
+
+      return queryEntityAuditTrail(storage, {
+        since: parsed.data.since,
+        limit: parsed.data.limit,
+        namespaceId: parsed.data.namespaceId,
+        authorizedNamespaces: request.authNamespaces ?? undefined,
+        repositoryId: parsed.data.repositoryId,
+        workflowId: parsed.data.workflowId,
+        taskId: parsed.data.taskId,
+        attemptId: parsed.data.attemptId,
+        agentId: parsed.data.agentId,
+        correlationId: parsed.data.correlationId,
+        eventType: parsed.data.eventType,
+        eventTypePrefix: parsed.data.eventTypePrefix,
+      });
     },
   );
 
@@ -50,6 +113,7 @@ export function registerEventRoutes(
             }
           },
           repositoryId: query.repositoryId,
+          allowedNamespaces: request.authNamespaces ?? null,
         },
         since,
       );

@@ -9,3 +9,4 @@ coverage/
 apps/site/out/
 apps/site/next-env.d.ts
 apps/site/tsconfig.tsbuildinfo
+__pycache__/

@@ -20,12 +20,9 @@ is not registered (the write still succeeds unless the daemon runs with
 `GITAMESH_UNREGISTERED_REPOSITORY=refuse`). Run `gitamesh repo register`
 in that repository, and check `gitamesh repo list` for the right id.
 
-**Default daemon port**: `4477` (`http://127.0.0.1:4477`), chosen by this
-CLI as a placeholder since `apps/daemon` did not yet have a committed
-`src/index.ts` HTTP entry point (i.e. no confirmed bound port) at the time
-this package was written. Whoever finishes wiring up the daemon's server
-must bind it to `4477` by default, or `DEFAULT_DAEMON_URL` in
-`src/config.ts` must be updated to match. Override per-repo with
+**Default daemon port**: `8787` (`http://127.0.0.1:8787`), the port
+`apps/daemon` binds by default (`GITAMESH_PORT`) and the same default the
+MCP server uses. Override per-repo with
 `gitamesh init --daemon-url <url>`, or per-invocation with the
 `GITAMESH_DAEMON_URL` environment variable.
 
@@ -44,40 +41,87 @@ characters.
 
 ```
 gitamesh init                              write .gitamesh/config.yaml (--daemon-url, --force)
-gitamesh doctor [--json]                   git repo / daemon reachability / token validity checks
+gitamesh doctor [--json]                   git repo / daemon reachability / /readyz / token validity checks
+gitamesh schema [--json]                   inspect durable storage schema version and applied migrations
+gitamesh openapi [--out <path>] [--json]   fetch or export OpenAPI 3.1.0 specification (GET /openapi.json)
 gitamesh status [--json]                   doctor checks + this repo's tasks, claims (who holds what), path locks
 
 gitamesh repo register [--display-name] [--namespace-id] [--json]
 gitamesh repo list [--json]                repositories registered with the daemon, oldest first
+gitamesh repo show <repositoryId> [--json]
+gitamesh repo merge-check --source <branch> [--target <branch>] [--repository-id <id>] [--json]
 gitamesh repo status [--json]              worktrees for the current repo — NO daemon required
 
-gitamesh agent register --display-name --runtime [--namespace-id] [--version] [--capability ...] [--json]
+gitamesh agent register --display-name --runtime [--namespace-id] [--version] [--access-mode] [--capability ...] [--json]
 gitamesh agent heartbeat <agentId> [--json]
+gitamesh agent update <agentId> [--status] [--access-mode] [--display-name] [--capability ...] [--json]
 gitamesh agent list [--json]
 
-gitamesh task create --workflow-id --repository-id --title [--description] [--priority] [--branch] [--base-sha] [--required-capability ...] [--depends-on <taskId> ...] [--join-policy all|any] [--idempotency-key] [--json]
+gitamesh device register --hostname --display-name --agent-id [--namespace-id] [--capability ...] [--json]
+gitamesh device heartbeat <deviceId> [--json]
+gitamesh device list [--capability] [--namespace-id] [--status] [--json]
+gitamesh device show <deviceId> [--json]
+gitamesh device update <deviceId> [--display-name] [--status] [--capability ... | --clear-capabilities] [--json]
+
+gitamesh task create --workflow-id --repository-id --title [--description] [--priority] [--branch] [--base-sha] [--required-capability ...] [--depends-on <taskId> ...] [--join-policy all|any|quorum] [--quorum-count <n>] [--idempotency-key] [--json]
 gitamesh task list [--repository-id] [--status] [--mine --agent-id <id>] [--unclaimed] [--json]
 gitamesh task show <taskId> [--json]       task + owner + notes + revision history
 gitamesh task update <taskId> [--title] [--description <text|@file|->] [--priority] [--branch] [--base-sha] [--depends-on <taskId> ...] [--clear-dependencies] [--expect-depends-on <taskId> ... | --expect-no-dependencies] [--agent-id] [--json]
 gitamesh task note <taskId> --agent-id --body <text|@file|-> [--json]
 gitamesh task progress <taskId> --attempt-id <id> --fencing-token <n> --summary <text|@file|-> --phase <working|blocked|verifying|ready_for_review> [--evidence <text> ...] [--idempotency-key] [--json]
 gitamesh task progress-list <taskId> [--since <cursor>] [--limit <n>] [--json]
-gitamesh task claim <taskId> --agent-id --workspace-session-id [--resource <type:mode:key> ...] [--json]
-gitamesh task heartbeat <taskId> --attempt-id --fencing-token [--json]
-gitamesh task complete <taskId> --attempt-id --fencing-token [--json]
+gitamesh task dispatch <parentTaskId> [--subtask <title> ...] [--from <@file|->] [--deadline <iso>] [--workflow-id <id>] [--json]
+gitamesh task subtasks <parentTaskId> [--json]
+gitamesh task wait <parentTaskId> [--until <all|any>] [--fail-fast] [--timeout <seconds>] [--cancel-remaining] [--json]
+gitamesh task cancel-subtasks <parentTaskId> [--json]
+gitamesh task staleness <taskId> [--branch <branch>] [--json]
+gitamesh task run <taskId> [--agent-id <id>] [--cwd <dir>] [--async] [--json]
+gitamesh task claim <taskId> --agent-id [--workspace-session-id] [--lease-duration-ms] [--resource <type:mode:key> ...] [--json]
+gitamesh task heartbeat <taskId> --attempt-id --fencing-token [--lease-duration-ms] [--json]
+gitamesh task complete <taskId> --attempt-id --fencing-token [--result <json|@file|->] [--json]
 gitamesh task fail <taskId> --attempt-id --fencing-token --error [--json]
 gitamesh task cancel <taskId> [--reason] [--json]
+gitamesh task request-approval <taskId> --attempt-id --fencing-token [--summary] [--approver <agentId>] [--lease-duration-ms] [--json]
+gitamesh task approve <taskId> --approved-by <id> [--mode resume|complete] [--note] [--result <json>] [--json]
+gitamesh task reject <taskId> --rejected-by <id> --reason <text> [--disposition rework|requeue|cancel] [--json]
+gitamesh task sweep-overdue [--policy warn_only|auto_cancel] [--repository-id] [--workflow-id] [--escalate-to <agentId|all>] [--json]
+gitamesh task assign-plan [--repository-id] [--workflow-id] [--max-concurrent <n>] [--limit <n>] [--apply] [--json]
+
+gitamesh workflow create --repository-id --name [--workflow-id] [--version] [--json]
+gitamesh workflow instantiate --repository-id <id> --from <json|@file|-> [--name <name>] [--json]
+gitamesh workflow list [--repository-id] [--json]
+gitamesh workflow show <workflowId> [--json]
+gitamesh workflow dag <workflowId> [--json]
+
+gitamesh integration enqueue --repository-id --task-id [--source-branch] [--target-branch] [--notes] [--changed-path ...] [--json]
+gitamesh integration list [--repository-id] [--status] [--task-id] [--json]
+gitamesh integration show <integrationId> [--json]
+gitamesh integration claim <integrationId> --agent-id [--json]
+gitamesh integration verify <integrationId> [--outcome ready|conflicted|stale|failed] [--changed-path ...] [--conflict-reason] [--json]
+gitamesh integration resolve <integrationId> --resolution <integrated|rejected|queued> [--reason] [--json]
 
 gitamesh msg send --from <agentId> --to <agentId|all> --body <text|@file|-> [--repository-id] [--task-id] [--json]
 gitamesh msg list [--to <agentId>] [--unread] [--from <agentId>] [--since <iso>] [--repository-id] [--task-id] [--json]
-gitamesh msg ack <messageId> --agent-id [--json]
+gitamesh msg ack [messageId] --agent-id [--all] [--repository-id] [--task-id] [--json]
 
-gitamesh lock acquire --agent-id --repository-id --path <glob> ... [--task-id] [--ttl <seconds>] [--json]
+gitamesh lock acquire --agent-id --repository-id --path <glob> ... [--task-id] [--ttl-seconds <seconds>] [--json]
 gitamesh lock list [--repository-id] [--agent-id] [--json]      active path locks: holder + paths
-gitamesh lock list --claims [--repository-id] [--json]          resource claims held by task attempts
-gitamesh lock heartbeat <lockId> --agent-id [--ttl <seconds>] [--json]
-gitamesh lock release <lockId> --agent-id [--json]              a path lock (id starts with lock_)
-gitamesh lock release <claimId> [--json]                        a resource claim (admin scope)
+gitamesh lock heartbeat <lockId> --agent-id [--ttl-seconds <seconds>] [--json]
+gitamesh lock release <lockId> --agent-id [--json]
+
+gitamesh claim list [--repository-id] [--agent-id] [--json]
+gitamesh claim release <claimId> [--json]
+
+gitamesh memory <init|remember|recall|get|context> --repository-id <id> [--store <absPath>] [--json]
+gitamesh events <list|watch> [--since <cursor>] [--repository-id <id>] [--json]
+gitamesh analytics <freshness|project|ingest|summary|graph|patterns> [--repository-id <id>] [--json]
+gitamesh webhook <create|list|show|test|delete|dispatch> ... [--json]
+gitamesh admin <integrity|compact|snapshot|restore> ... [--json]
+gitamesh token <mint|list|revoke> [--scopes <csv>] [--namespace <ns> ...] [--json]
+gitamesh metrics [--json]
+gitamesh simulate [--seed <n>] [--scenario <id>] [--output <path>] [--json]
+gitamesh trace (including export-otlp / import-otlp / budget) | dataset | eval (including compare / benchmark) | prompt | guardrail | redteam ... [--json]
+gitamesh completion <bash|zsh|fish>
 ```
 
 Every command supports `--json` for machine-readable output; human

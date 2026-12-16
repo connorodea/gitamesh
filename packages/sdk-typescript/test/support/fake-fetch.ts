@@ -7,7 +7,7 @@ export interface RouteHandler {
   networkError?: boolean;
 }
 
-export type RouteKey = `${"GET" | "POST"} ${string}`;
+export type RouteKey = `${"GET" | "POST" | "PATCH"} ${string}`;
 
 export interface RecordedCall {
   method: string;

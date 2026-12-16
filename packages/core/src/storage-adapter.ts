@@ -5,11 +5,30 @@ import type {
   Lease,
   EventEnvelope,
   Agent,
+  Device,
   Message,
   TaskRevision,
   TaskNote,
   PathLock,
   Repository,
+  Worktree,
+  WorkspaceSession,
+  Workflow,
+  IntegrationCandidate,
+  AgentTrace,
+  TraceSpan,
+  EvalDataset,
+  EvalDatasetItem,
+  EvalExperiment,
+  EvalItemResult,
+  PromptTemplate,
+  GuardrailRule,
+  RedTeamRun,
+  GraphNode,
+  GraphEdge,
+  GraphCheckpoint,
+  WebhookSubscription,
+  WebhookDelivery,
 } from "@gitamesh/protocol";
 
 /**
@@ -20,10 +39,37 @@ import type {
  * `apps/daemon` interchangeably. `token_hash` is a SHA-256 hex digest of
  * the raw token; the raw value is never persisted.
  */
+export const CURRENT_SCHEMA_VERSION = 7;
+
+export interface SchemaMigrationRecord {
+  version: number;
+  name: string;
+  applied_at: string;
+}
+
+export interface PruneRetentionOptions {
+  eventsBeforeIso?: string;
+  maxEventCursorInclusive?: number;
+  protectedTaskIds?: string[];
+  webhookDeliveriesBeforeIso?: string;
+  idempotencyBeforeIso?: string;
+  releasedLocksBeforeIso?: string;
+  dryRun?: boolean;
+}
+
+export interface PruneRetentionCounts {
+  pruned_events: number;
+  pruned_webhook_deliveries: number;
+  pruned_idempotency_keys: number;
+  pruned_released_locks: number;
+}
+
 export interface StoredToken {
   token_id: string;
   token_hash: string;
   scopes: string[];
+  /** Optional tenant namespace restriction. Null/undefined (or admin scope) allows all namespaces. */
+  namespaces?: string[] | null;
   created_at: string;
   expires_at: string | null;
   revoked_at: string | null;
@@ -72,6 +118,8 @@ export interface StorageAdapter {
   saveAttempt(attempt: TaskAttempt): void;
   /** Attempts for a task whose status is one of created/leased/running. */
   getActiveAttemptsForTask(taskId: string): TaskAttempt[];
+  /** All attempts ever created for a task, ordered by attempt_number ASC. */
+  listAttemptsForTask(taskId: string): TaskAttempt[];
   /** Total attempts ever created for a task (used for attempt_number + retry counting). */
   countAttemptsForTask(taskId: string): number;
   /** Attempts with status leased/running whose expires_at <= nowIso. */
@@ -133,10 +181,44 @@ export interface StorageAdapter {
   /** Every repository, oldest first (`created_at`, then `repository_id`). */
   listRepositories(): Repository[];
 
-  // --- Agents (daemon-facing) ---------------------------------------------
+  // --- Agents & Devices (daemon-facing) -----------------------------------
   getAgent(agentId: string): Agent | undefined;
   saveAgent(agent: Agent): void;
   listAgents(): Agent[];
+
+  saveDevice(device: Device): void;
+  getDevice(deviceId: string): Device | undefined;
+  listDevices(filter?: {
+    namespaceId?: string;
+    status?: string;
+    agentId?: string;
+  }): Device[];
+  listDevicesWithCapability(capability: string): Device[];
+
+  // --- Workflows, Worktrees, Workspace sessions, Integration queue ---------
+  saveWorkflow(workflow: Workflow): void;
+  getWorkflow(workflowId: string): Workflow | undefined;
+  listWorkflows(filter?: { repositoryId?: string; status?: string }): Workflow[];
+
+  saveWorktree(worktree: Worktree): void;
+  getWorktree(worktreeId: string): Worktree | undefined;
+  listWorktrees(repositoryId?: string): Worktree[];
+
+  saveWorkspaceSession(session: WorkspaceSession): void;
+  getWorkspaceSession(sessionId: string): WorkspaceSession | undefined;
+  listWorkspaceSessions(filter?: {
+    repositoryId?: string;
+    agentId?: string;
+    status?: string;
+  }): WorkspaceSession[];
+
+  saveIntegrationCandidate(candidate: IntegrationCandidate): void;
+  getIntegrationCandidate(integrationId: string): IntegrationCandidate | undefined;
+  listIntegrationCandidates(filter?: {
+    repositoryId?: string;
+    status?: string;
+    taskId?: string;
+  }): IntegrationCandidate[];
 
   // --- Tasks: daemon-facing listing (core only needs get/save) ---------------
   listTasks(filter?: { repositoryId?: string; status?: string }): Task[];
@@ -176,6 +258,102 @@ export interface StorageAdapter {
   /** Locks with `released_at` null (expired ones included — the caller compares `expires_at`). */
   listUnreleasedPathLocks(repositoryId?: string): PathLock[];
 
+  // --- Catalyst Observability: Traces, Datasets, Evals, Prompts, Guardrails, RedTeam ---
+  saveTrace(trace: AgentTrace): void;
+  getTrace(traceId: string): AgentTrace | undefined;
+  listTraces(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    agentId?: string;
+    taskId?: string;
+    status?: string;
+    limit?: number;
+  }): AgentTrace[];
+  countTracesByStatus(): Record<string, number>;
+
+  saveSpan(span: TraceSpan): void;
+  getSpan(spanId: string): TraceSpan | undefined;
+  listSpansForTrace(traceId: string): TraceSpan[];
+
+  saveDataset(dataset: EvalDataset): void;
+  getDataset(datasetId: string): EvalDataset | undefined;
+  listDatasets(filter?: { namespaceId?: string; repositoryId?: string }): EvalDataset[];
+
+  saveDatasetItem(item: EvalDatasetItem): void;
+  listDatasetItems(datasetId: string): EvalDatasetItem[];
+
+  saveExperiment(experiment: EvalExperiment): void;
+  getExperiment(experimentId: string): EvalExperiment | undefined;
+  listExperiments(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    datasetId?: string;
+  }): EvalExperiment[];
+
+  saveEvalResult(result: EvalItemResult): void;
+  listEvalResults(experimentId: string): EvalItemResult[];
+
+  savePromptTemplate(prompt: PromptTemplate): void;
+  listPromptTemplates(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    name?: string;
+  }): PromptTemplate[];
+
+  saveGuardrailRule(rule: GuardrailRule): void;
+  getGuardrailRule(guardrailId: string): GuardrailRule | undefined;
+  listGuardrailRules(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    stage?: string;
+    enabledOnly?: boolean;
+  }): GuardrailRule[];
+
+  saveRedTeamRun(run: RedTeamRun): void;
+  getRedTeamRun(runId: string): RedTeamRun | undefined;
+  listRedTeamRuns(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    agentId?: string;
+  }): RedTeamRun[];
+
+  // --- Conversation Redaction & Property-Graph Projection ----------------
+  redactMessage(messageId: string, redactedAtIso: string): boolean;
+  upsertGraphNode(node: GraphNode): void;
+  upsertGraphEdge(edge: GraphEdge): void;
+  listGraphNodes(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    label?: string;
+    includeRedacted?: boolean;
+  }): GraphNode[];
+  listGraphEdges(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    edgeType?: string;
+    includeRedacted?: boolean;
+  }): GraphEdge[];
+  clearGraphProjection(): void;
+  getGraphCheckpoint(projectorId: string): GraphCheckpoint | undefined;
+  saveGraphCheckpoint(checkpoint: GraphCheckpoint): void;
+
+  // --- Signed Outbound Webhooks & Delivery Ledger -----------------------
+  saveWebhook(webhook: WebhookSubscription): void;
+  getWebhook(webhookId: string): WebhookSubscription | undefined;
+  listWebhooks(filter?: {
+    namespaceId?: string;
+    repositoryId?: string;
+    enabledOnly?: boolean;
+  }): WebhookSubscription[];
+  deleteWebhook(webhookId: string): boolean;
+  saveWebhookDelivery(delivery: WebhookDelivery): void;
+  getWebhookDelivery(deliveryId: string): WebhookDelivery | undefined;
+  listWebhookDeliveries(filter?: {
+    webhookId?: string;
+    status?: string;
+    limit?: number;
+  }): WebhookDelivery[];
+
   // --- Tokens (daemon-only auth) ----------------------------------------
   saveToken(token: StoredToken): void;
   getTokenByHash(tokenHash: string): StoredToken | undefined;
@@ -184,6 +362,10 @@ export interface StorageAdapter {
 
   /** Cheap reachability check, e.g. for `GET /readyz`. */
   ping(): boolean;
+  /** Ordered list of applied schema migrations in durable storage. */
+  listSchemaMigrations(): SchemaMigrationRecord[];
+  /** Safely prunes historical rows older than configured cutoffs (honoring cursor & active-task guards). */
+  pruneRetention(options: PruneRetentionOptions): PruneRetentionCounts;
 
   // --- Idempotency ------------------------------------------------------
   lookupIdempotentResult<T>(key: string): T | undefined;

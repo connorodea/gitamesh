@@ -171,8 +171,8 @@ describe("evaluateFanIn: 'any' join policy", () => {
   });
 });
 
-describe("evaluateFanIn: 'quorum' join policy (documented no-op)", () => {
-  it("never mutates a quorum-policy depending task, even when every dependency completes", () => {
+describe("evaluateFanIn: 'quorum' join policy", () => {
+  it("never mutates a quorum-policy depending task when quorum_count is omitted", () => {
     const { storage } = setup();
     const depA = buildTask({ task_id: "dep_a", status: "completed" });
     const depB = buildTask({ task_id: "dep_b", status: "completed" });
@@ -190,6 +190,56 @@ describe("evaluateFanIn: 'quorum' join policy (documented no-op)", () => {
 
     expect(changed).toHaveLength(0);
     expect(storage.getTask(dependent.task_id)?.status).toBe("pending");
+  });
+
+  it("unblocks (-> queued) once completed dependencies reach quorum_count", () => {
+    const { storage } = setup();
+    const depA = buildTask({ task_id: "dep_a", status: "completed" });
+    const depB = buildTask({ task_id: "dep_b", status: "pending" });
+    const depC = buildTask({ task_id: "dep_c", status: "pending" });
+    const dependent = buildTask({
+      task_id: "dependent",
+      status: "pending",
+      dependencies: [depA.task_id, depB.task_id, depC.task_id],
+      join_policy: "quorum",
+      quorum_count: 2,
+    });
+    storage.saveTask(depA);
+    storage.saveTask(depB);
+    storage.saveTask(depC);
+    storage.saveTask(dependent);
+
+    // 1 of 3 completed -> still waiting
+    expect(evaluateFanIn(storage, depA.task_id, "2000-01-01T00:00:00.000Z")).toHaveLength(0);
+    expect(storage.getTask(dependent.task_id)?.status).toBe("pending");
+
+    // 2 of 3 completed -> reaches quorum_count=2 -> queued
+    storage.saveTask({ ...depB, status: "completed" });
+    const changed = evaluateFanIn(storage, depB.task_id, "2000-01-01T00:01:00.000Z");
+    expect(changed).toHaveLength(1);
+    expect(storage.getTask(dependent.task_id)?.status).toBe("queued");
+  });
+
+  it("escalates to dead_letter when remaining possible completions drop below quorum_count", () => {
+    const { storage } = setup();
+    const depA = buildTask({ task_id: "dep_a", status: "failed" });
+    const depB = buildTask({ task_id: "dep_b", status: "cancelled" });
+    const depC = buildTask({ task_id: "dep_c", status: "pending" });
+    const dependent = buildTask({
+      task_id: "dependent",
+      status: "pending",
+      dependencies: [depA.task_id, depB.task_id, depC.task_id],
+      join_policy: "quorum",
+      quorum_count: 2,
+    });
+    storage.saveTask(depA);
+    storage.saveTask(depB);
+    storage.saveTask(depC);
+    storage.saveTask(dependent);
+
+    const changed = evaluateFanIn(storage, depB.task_id, "2000-01-01T00:00:00.000Z");
+    expect(changed).toHaveLength(1);
+    expect(storage.getTask(dependent.task_id)?.status).toBe("dead_letter");
   });
 });
 
@@ -297,6 +347,87 @@ describe("evaluateFanIn wired into CoordinationEngine", () => {
       requiredResources: [],
     });
     expect(dependentClaim.attempt.status).toBe("running");
+  });
+
+  it("completeAttempt() emits a task.unblocked event caused by the attempt.completed event", () => {
+    const { storage, engine } = setup();
+    storage.saveTask(buildTask({ task_id: "dep_a", status: "pending" }));
+    storage.saveTask(
+      buildTask({
+        task_id: "dependent",
+        status: "pending",
+        dependencies: ["dep_a"],
+        join_policy: "all",
+      }),
+    );
+
+    const claim = engine.claimTask({
+      taskId: "dep_a",
+      agentId: "agent-1",
+      workspaceSessionId: "ws-1",
+      requiredResources: [],
+    });
+    engine.completeAttempt({
+      attemptId: claim.attempt.attempt_id,
+      fencingToken: claim.fencingToken,
+    });
+
+    const events = storage.listAllEvents();
+    const completed = events.find((e) => e.event_type === "attempt.completed");
+    const unblocked = events.filter((e) => e.event_type === "task.unblocked");
+    expect(unblocked).toHaveLength(1);
+    expect(unblocked[0]!.task_id).toBe("dependent");
+    expect(unblocked[0]!.causation_id).toBe(completed!.event_id);
+    expect(unblocked[0]!.payload).toEqual({
+      status: "queued",
+      join_policy: "all",
+      trigger_task_id: "dep_a",
+    });
+    // Cause precedes effect in the log.
+    expect(events.indexOf(unblocked[0]!)).toBeGreaterThan(events.indexOf(completed!));
+  });
+
+  it("cancelTask() emits task.dead_lettered for a dependent, caused by the dependency's task.cancelled event", () => {
+    const { storage, engine } = setup();
+    storage.saveTask(buildTask({ task_id: "dep_a", status: "pending" }));
+    storage.saveTask(
+      buildTask({
+        task_id: "dependent",
+        status: "pending",
+        dependencies: ["dep_a"],
+        join_policy: "all",
+      }),
+    );
+
+    engine.cancelTask({ taskId: "dep_a" });
+
+    const events = storage.listAllEvents();
+    const cancelled = events.find(
+      (e) => e.event_type === "task.cancelled" && e.task_id === "dep_a",
+    );
+    const deadLettered = events.filter((e) => e.event_type === "task.dead_lettered");
+    expect(deadLettered).toHaveLength(1);
+    expect(deadLettered[0]!.task_id).toBe("dependent");
+    expect(deadLettered[0]!.causation_id).toBe(cancelled!.event_id);
+  });
+
+  it("emits no fan-in events when no dependent changes", () => {
+    const { storage, engine } = setup();
+    storage.saveTask(buildTask({ task_id: "solo", status: "pending" }));
+    const claim = engine.claimTask({
+      taskId: "solo",
+      agentId: "agent-1",
+      workspaceSessionId: "ws-1",
+      requiredResources: [],
+    });
+    engine.completeAttempt({
+      attemptId: claim.attempt.attempt_id,
+      fencingToken: claim.fencingToken,
+    });
+
+    const types = storage.listAllEvents().map((e) => e.event_type);
+    expect(types).not.toContain("task.unblocked");
+    expect(types).not.toContain("task.dead_lettered");
   });
 
   it("failAttempt() escalating a dependency to 'failed' (retries exhausted) dead-letters an 'all' dependent", () => {

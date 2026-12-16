@@ -1,0 +1,74 @@
+{
+  "$ref": "#/definitions/GraphNode",
+  "definitions": {
+    "GraphNode": {
+      "type": "object",
+      "properties": {
+        "node_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string",
+          "enum": [
+            "Agent",
+            "Message",
+            "Conversation",
+            "Task",
+            "Attempt",
+            "Outcome"
+          ]
+        },
+        "namespace_id": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_id": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redacted_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "node_id",
+        "label",
+        "namespace_id",
+        "repository_id",
+        "source_id",
+        "occurred_at",
+        "redacted_at",
+        "properties"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

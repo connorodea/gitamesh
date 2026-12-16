@@ -38,6 +38,7 @@ import type { Metrics } from "./metrics.js";
 export interface StreamClient {
   send(events: EventWithCursor[]): void;
   repositoryId?: string;
+  allowedNamespaces?: string[] | null;
   cursor: number;
 }
 
@@ -48,12 +49,25 @@ export interface SignalPublisher {
 
 export class EventBroadcaster {
   private readonly clients = new Set<StreamClient>();
+  private readonly changeListeners = new Set<() => void>();
   private signalPublisher: SignalPublisher | undefined;
 
   constructor(
     private readonly storage: StorageAdapter,
     private readonly metrics: Metrics,
   ) {}
+
+  /**
+   * Registers an in-process listener invoked whenever `notifyNew()` or
+   * `notifyFromRemoteSignal()` fires (used by long-poll routes like
+   * `POST /v1/tasks/:taskId/wait` so they wake without polling storage).
+   */
+  onChange(listener: () => void): () => void {
+    this.changeListeners.add(listener);
+    return () => {
+      this.changeListeners.delete(listener);
+    };
+  }
 
   /**
    * Wires an optional cross-process signal publisher. When set, every
@@ -72,8 +86,11 @@ export class EventBroadcaster {
     const { events, nextCursor } = this.storage.listEventsSince(sinceCursor, {
       repositoryId: full.repositoryId,
     });
+    const filtered = this.filterForClient(full, events);
+    if (filtered.length > 0) {
+      full.send(filtered);
+    }
     if (events.length > 0) {
-      full.send(events);
       full.cursor = nextCursor;
     }
     this.clients.add(full);
@@ -107,15 +124,34 @@ export class EventBroadcaster {
     this.pushToLocalClients();
   }
 
+  private filterForClient(client: StreamClient, events: EventWithCursor[]): EventWithCursor[] {
+    if (!client.allowedNamespaces || client.allowedNamespaces.length === 0) return events;
+    const nsSet = new Set(client.allowedNamespaces);
+    return events.filter((ev) => {
+      if (nsSet.has(ev.namespace_id)) return true;
+      if (ev.repository_id) {
+        const repoNs = this.storage.getRepository(ev.repository_id)?.namespace_id ?? "default";
+        return nsSet.has(repoNs);
+      }
+      return false;
+    });
+  }
+
   private pushToLocalClients(): void {
     for (const client of this.clients) {
       const { events, nextCursor } = this.storage.listEventsSince(client.cursor, {
         repositoryId: client.repositoryId,
       });
       if (events.length > 0) {
-        client.send(events);
+        const filtered = this.filterForClient(client, events);
+        if (filtered.length > 0) {
+          client.send(filtered);
+        }
         client.cursor = nextCursor;
       }
+    }
+    for (const listener of this.changeListeners) {
+      listener();
     }
   }
 }

@@ -93,6 +93,16 @@ describe("resolveSettings", () => {
     const settings = await resolveSettings(dir, { GITAMESH_DAEMON_URL: "http://env-value:2222" });
     expect(settings.daemonUrl).toBe("http://env-value:2222");
   });
+
+  it("prefers GITAMESH_URL for a remote daemon", async () => {
+    const settings = await resolveSettings(dir, {
+      GITAMESH_URL: "https://mesh.example.test",
+      GITAMESH_DAEMON_URL: "http://legacy.example.test",
+      GITAMESH_TOKEN: "remote-token",
+    });
+    expect(settings.daemonUrl).toBe("https://mesh.example.test");
+    expect(settings.token).toBe("remote-token");
+  });
 });
 
 describe("maskToken", () => {

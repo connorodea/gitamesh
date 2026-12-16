@@ -175,25 +175,97 @@ export const fanInJoinPolicyScenario: Scenario = {
       detail: `status after both dependencies=${allStatusAfterFull}`,
     });
 
+    // --- "quorum" group (quorum_count = 2 of 3) ----------------------------
+    const depQ1 = buildSimTask({
+      taskId: "task_fanin_dep_q1",
+      repositoryId,
+      workflowId: "wf_fan_in",
+      title: "Quorum dep 1 (completes first)",
+    });
+    const depQ2 = buildSimTask({
+      taskId: "task_fanin_dep_q2",
+      repositoryId,
+      workflowId: "wf_fan_in",
+      title: "Quorum dep 2 (completes second)",
+    });
+    const depQ3 = buildSimTask({
+      taskId: "task_fanin_dep_q3",
+      repositoryId,
+      workflowId: "wf_fan_in",
+      title: "Quorum dep 3 (left pending)",
+    });
+    const joinedQuorum = buildSimTask({
+      taskId: "task_fanin_joined_quorum",
+      repositoryId,
+      workflowId: "wf_fan_in",
+      title: "Task requiring QUORUM(2) of [depQ1, depQ2, depQ3]",
+      dependencies: [depQ1.task_id, depQ2.task_id, depQ3.task_id],
+      joinPolicy: "quorum",
+      quorumCount: 2,
+    });
+    ctx.storage.saveTask(depQ1);
+    ctx.storage.saveTask(depQ2);
+    ctx.storage.saveTask(depQ3);
+    ctx.storage.saveTask(joinedQuorum);
+
+    const claimQ1 = ctx.engine.claimTask({
+      taskId: depQ1.task_id,
+      agentId: "sim-agent-4",
+      workspaceSessionId: "ws-sim-agent-4",
+      requiredResources: [],
+    });
+    ctx.engine.completeAttempt({
+      attemptId: claimQ1.attempt.attempt_id,
+      fencingToken: claimQ1.fencingToken,
+    });
+    const quorumAfterOne = ctx.storage.getTask(joinedQuorum.task_id)?.status;
+    record({
+      action: "inspect 'quorum(2/3)' joined task after 1 of 3 completed",
+      taskId: joinedQuorum.task_id,
+      outcome: "info",
+      detail: `status after 1/3=${quorumAfterOne} (must stay pending)`,
+    });
+
+    const claimQ2 = ctx.engine.claimTask({
+      taskId: depQ2.task_id,
+      agentId: "sim-agent-5",
+      workspaceSessionId: "ws-sim-agent-5",
+      requiredResources: [],
+    });
+    ctx.engine.completeAttempt({
+      attemptId: claimQ2.attempt.attempt_id,
+      fencingToken: claimQ2.fencingToken,
+    });
+    const quorumAfterTwo = ctx.storage.getTask(joinedQuorum.task_id)?.status;
+    record({
+      action: "inspect 'quorum(2/3)' joined task after 2 of 3 completed",
+      taskId: joinedQuorum.task_id,
+      outcome: "info",
+      detail: `status after 2/3=${quorumAfterTwo} (depQ3 still pending)`,
+    });
+
     const anyUnblockedOnFirstDependency =
       anyStatusBefore === "pending" && anyStatusAfter === "queued";
     const allDidNotUnblockOnPartialFanIn =
       allStatusBefore === "pending" && allStatusAfterPartial === "pending";
     const allUnblockedOnceEveryDependencyCompleted =
       allStatusAfterFull === "queued";
+    const quorumRespectedThreshold =
+      quorumAfterOne === "pending" && quorumAfterTwo === "queued";
 
     const pass =
       anyUnblockedOnFirstDependency &&
       allDidNotUnblockOnPartialFanIn &&
-      allUnblockedOnceEveryDependencyCompleted;
+      allUnblockedOnceEveryDependencyCompleted &&
+      quorumRespectedThreshold;
 
     return {
       name: "fan-in-join-policy",
       title: "Fan-in under a join policy",
       status: pass ? "pass" : "fail",
       reason: pass
-        ? `"any" unblocked on the first completed dependency (${anyStatusBefore} -> ${anyStatusAfter}); "all" correctly stayed ${allStatusAfterPartial} after only one of two dependencies completed, then unblocked (${allStatusBefore} -> ${allStatusAfterFull}) once both did.`
-        : `anyUnblockedOnFirstDependency=${anyUnblockedOnFirstDependency} (before=${anyStatusBefore}, after=${anyStatusAfter}); allDidNotUnblockOnPartialFanIn=${allDidNotUnblockOnPartialFanIn} (before=${allStatusBefore}, afterPartial=${allStatusAfterPartial}); allUnblockedOnceEveryDependencyCompleted=${allUnblockedOnceEveryDependencyCompleted} (afterFull=${allStatusAfterFull}).`,
+        ? `"any" unblocked on the first completed dependency (${anyStatusBefore} -> ${anyStatusAfter}); "all" stayed ${allStatusAfterPartial} on 1/2 then unblocked (${allStatusBefore} -> ${allStatusAfterFull}) on 2/2; "quorum(2/3)" stayed ${quorumAfterOne} on 1/3 then unblocked (-> ${quorumAfterTwo}) on 2/3.`
+        : `any=${anyUnblockedOnFirstDependency}, allPartial=${allDidNotUnblockOnPartialFanIn}, allFull=${allUnblockedOnceEveryDependencyCompleted}, quorum=${quorumRespectedThreshold}.`,
       timeline: entries,
     };
   },

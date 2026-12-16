@@ -3,6 +3,12 @@ import { GitameshClient } from "./client.js";
 import { resolveSettings } from "./config.js";
 import type { OutputSink } from "./output.js";
 
+export type LoopMemExecFn = (
+  executable: string,
+  args: string[],
+  limits: { timeoutMs: number; maxOutputBytes: number },
+) => Promise<string>;
+
 export interface CliDeps {
   cwd: string;
   env: NodeJS.ProcessEnv;
@@ -10,6 +16,8 @@ export interface CliDeps {
   fetchImpl?: FetchLike;
   /** Reads all of stdin (for `--body -`). Defaults to the process's stdin. */
   readStdin?: () => Promise<string>;
+  /** Optional override for invoking the local `loopmem` executable in tests. */
+  loopmemExec?: LoopMemExecFn;
 }
 
 export interface ResolvedClient {

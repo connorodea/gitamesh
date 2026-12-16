@@ -3,6 +3,7 @@
 import { motion, useInView } from "framer-motion";
 import { useMemo, useRef, useState, useEffect } from "react";
 import { useReducedMotion } from "./useReducedMotion";
+import { AccessModeToast } from "./AccessModeToast";
 import { EASE_OUT } from "@/lib/motion";
 
 type Line = {
@@ -12,10 +13,10 @@ type Line = {
 
 /** Verbatim CLI content — presentation-only changes happen around this. */
 const RAW = `$ pnpm add -g @gitamesh/cli
-$ gitamesh init --daemon-url http://127.0.0.1:4477
+$ gitamesh init --daemon-url http://127.0.0.1:8787
 $ gitamesh doctor
 ✔ git repository detected
-✔ daemon reachable at http://127.0.0.1:4477
+✔ daemon reachable at http://127.0.0.1:8787
 ✔ token valid (scopes: agent, task, claim)
 
 $ gitamesh repo register --display-name "gitamesh"
@@ -157,6 +158,7 @@ export function TerminalBlock() {
           />
         </pre>
       </div>
+      <AccessModeToast />
     </div>
   );
 }

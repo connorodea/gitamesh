@@ -25,6 +25,7 @@ export function buildSimTask(params: {
   parentTaskId?: string | null;
   dependencies?: string[];
   joinPolicy?: Task["join_policy"];
+  quorumCount?: number | null;
 }): Task {
   return {
     task_id: params.taskId,
@@ -38,6 +39,7 @@ export function buildSimTask(params: {
     required_capabilities: [],
     dependencies: params.dependencies ?? [],
     join_policy: params.joinPolicy ?? "all",
+    ...(params.quorumCount !== undefined ? { quorum_count: params.quorumCount } : {}),
     base_sha: null,
     branch: null,
     idempotency_key: null,

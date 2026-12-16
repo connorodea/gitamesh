@@ -55,9 +55,10 @@ describe("state machines", () => {
     expect(canTransitionAttempt("running", "completed")).toBe(true);
   });
 
-  it("agent machine has revoked as a true terminal state", () => {
+  it("agent machine has revoked as a true terminal state and allows draining -> online resume", () => {
     expect(canTransitionAgent("revoked", "online")).toBe(false);
     expect(canTransitionAgent("registered", "revoked")).toBe(true);
+    expect(canTransitionAgent("draining", "online")).toBe(true);
   });
 
   it("integration machine allows retry from failed back to queued", () => {

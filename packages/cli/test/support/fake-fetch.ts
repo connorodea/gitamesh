@@ -7,7 +7,7 @@ export interface RouteHandler {
   networkError?: boolean;
 }
 
-export type RouteKey = `${"GET" | "POST"} ${string}`;
+export type RouteKey = `${"GET" | "POST" | "PATCH" | "DELETE"} ${string}`;
 
 /**
  * A tiny fake `fetch` keyed by `"METHOD /path"` (path only, no query

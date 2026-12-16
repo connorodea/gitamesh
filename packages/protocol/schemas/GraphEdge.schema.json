@@ -1,0 +1,87 @@
+{
+  "$ref": "#/definitions/GraphEdge",
+  "definitions": {
+    "GraphEdge": {
+      "type": "object",
+      "properties": {
+        "edge_id": {
+          "type": "string"
+        },
+        "edge_type": {
+          "type": "string",
+          "enum": [
+            "SENT",
+            "TO",
+            "REPLIES_TO",
+            "ABOUT",
+            "IN",
+            "CONTAINS",
+            "DEPENDS_ON",
+            "PERFORMED",
+            "HAS_ATTEMPT",
+            "HAS_OUTCOME",
+            "SUPPORTED_BY"
+          ]
+        },
+        "from_node_id": {
+          "type": "string"
+        },
+        "to_node_id": {
+          "type": "string"
+        },
+        "namespace_id": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_ref": {
+          "type": "string"
+        },
+        "occurred_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "redacted_at": {
+          "anyOf": [
+            {
+              "type": "string",
+              "format": "date-time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "properties": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "edge_id",
+        "edge_type",
+        "from_node_id",
+        "to_node_id",
+        "namespace_id",
+        "repository_id",
+        "source_ref",
+        "occurred_at",
+        "redacted_at",
+        "properties"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

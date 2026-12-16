@@ -1,12 +1,29 @@
+import fs from "node:fs";
+import path from "node:path";
 import { z } from "zod";
 import type { FastifyInstance } from "fastify";
 import type { Repository } from "@gitamesh/protocol";
+import { GitameshError } from "@gitamesh/protocol";
 import type { StorageAdapter } from "@gitamesh/core";
+import { assessMergeConflict, getChangedPaths, getMergeBase } from "@gitamesh/git-adapter";
 import { requireScope } from "../auth.js";
 import { sendError } from "../problem.js";
 import { emitEvent, sendInvalidRequest } from "../collab.js";
 import type { EventBroadcaster } from "../events-bus.js";
 import type { RateLimiter } from "../rate-limit.js";
+
+const MergeCheckBody = z.object({
+  target_branch: z.string().min(1).optional(),
+  source_branch: z.string().min(1),
+});
+
+export function resolveRepositoryWorktreeRoot(repo: Repository): string {
+  const gitDir = repo.git_common_dir;
+  if (gitDir.endsWith(`${path.sep}.git`) || gitDir.endsWith("/.git")) {
+    return path.dirname(gitDir);
+  }
+  return gitDir;
+}
 
 const RegisterRepositoryBody = z.object({
   namespace_id: z.string().min(1).default("default"),
@@ -90,6 +107,92 @@ export function registerRepositoryRoutes(
     { preHandler: requireScope(storage, "repository:read") },
     async () => {
       return { repositories: storage.listRepositories() };
+    },
+  );
+
+  app.get(
+    "/v1/repositories/:repositoryId",
+    { preHandler: requireScope(storage, "repository:read") },
+    async (request, reply) => {
+      const { repositoryId } = request.params as { repositoryId: string };
+      const repository = storage.getRepository(repositoryId);
+      if (!repository) {
+        return sendError(
+          reply,
+          new GitameshError({
+            type: "https://gitamesh.dev/problems/repository-not-found",
+            title: "Repository not found",
+            status: 404,
+            detail: `No repository exists with id ${repositoryId}.`,
+            extensions: { repository_id: repositoryId },
+          }),
+        );
+      }
+      return { repository };
+    },
+  );
+
+  app.post(
+    "/v1/repositories/:repositoryId/merge-check",
+    { preHandler: requireScope(storage, "repository:read", { rateLimiter }) },
+    async (request, reply) => {
+      const { repositoryId } = request.params as { repositoryId: string };
+      const parsed = MergeCheckBody.safeParse(request.body);
+      if (!parsed.success) return sendInvalidRequest(reply, parsed.error);
+      const repository = storage.getRepository(repositoryId);
+      if (!repository) {
+        return sendError(
+          reply,
+          new GitameshError({
+            type: "https://gitamesh.dev/problems/repository-not-found",
+            title: "Repository not found",
+            status: 404,
+            detail: `No repository exists with id ${repositoryId}.`,
+            extensions: { repository_id: repositoryId },
+          }),
+        );
+      }
+      const worktreeRoot = resolveRepositoryWorktreeRoot(repository);
+      if (!fs.existsSync(worktreeRoot)) {
+        return sendError(
+          reply,
+          new GitameshError({
+            type: "https://gitamesh.dev/problems/repository-checkout-unavailable",
+            title: "Repository checkout unavailable",
+            status: 409,
+            detail: `Checkout path "${worktreeRoot}" for repository ${repositoryId} does not exist on this host.`,
+            extensions: { repository_id: repositoryId, worktree_root: worktreeRoot },
+          }),
+        );
+      }
+      const targetBranch = parsed.data.target_branch ?? repository.default_branch;
+      const sourceBranch = parsed.data.source_branch;
+      try {
+        const status = await assessMergeConflict(worktreeRoot, targetBranch, sourceBranch);
+        let changedPaths: string[] = [];
+        if (status !== "stale") {
+          try {
+            const mergeBase = await getMergeBase(worktreeRoot, targetBranch, sourceBranch);
+            changedPaths = await getChangedPaths(worktreeRoot, mergeBase, sourceBranch);
+          } catch {
+            changedPaths = [];
+          }
+        }
+        return {
+          repository_id: repositoryId,
+          target_branch: targetBranch,
+          source_branch: sourceBranch,
+          status,
+          changed_paths: changedPaths,
+        };
+      } catch (err) {
+        return reply.code(400).type("application/problem+json").send({
+          type: "https://gitamesh.dev/problems/git-operation-failed",
+          title: "Git merge assessment failed",
+          status: 400,
+          detail: err instanceof Error ? err.message : String(err),
+        });
+      }
     },
   );
 }

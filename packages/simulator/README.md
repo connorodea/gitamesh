@@ -88,11 +88,14 @@ deterministic.
 | 5 | `stale-fencing-token-rejection` | **implemented** | A superseded ("zombie") agent's heartbeat/complete/fail calls are all rejected once a fresh attempt has taken over. |
 | 6 | `snapshot-staleness-gap` | **honest gap** | See below. |
 | 7 | `cancellation-cascade` | **implemented** | `CoordinationEngine.cancelTask` cancels a task, cascades to still-`pending`/`blocked` children (`Task.parent_task_id`) recursively, leaves an already-claimed/running child untouched, and — via the existing `evaluateFanIn` reducer — dead-letters an `"all"`-policy dependent that can never complete because its dependency was cancelled. |
-| 8 | `fan-in-join-policy` | **implemented** | A task with `join_policy: "any"` unblocks (`pending -> queued`) as soon as one of its `dependencies` completes; a task with `join_policy: "all"` stays `pending` after only one of two dependencies completes, then unblocks once both do. `join_policy: "quorum"` remains a documented no-op — see below. |
-| 9 | `integration-candidates-skipped` | **blocked, skipped** | See below. |
+| 8 | `fan-in-join-policy` | **implemented** | Exercises `join_policy: "any"`, `"all"`, and `"quorum"` (`quorum_count = 2` of `3`) against `Task.dependencies`. |
+| 9 | `integration-candidates-skipped` | **implemented** | Exercises verified `IntegrationCandidate` enqueueing, deterministic conflict ordering, test/policy failure rejection, and rebase invalidation. |
 | 10 | `path-traversal-symlink` | **implemented** | Malicious resource keys (`../..`, absolute paths, NUL bytes, `~/...`) are rejected lexically, both directly via `validateResourceKey` and via `claimTask`, before anything is acquired. |
 | 11 | `retry-idempotency-complete-fail` | **implemented** | A redelivered `completeAttempt`/`failAttempt` call (ack lost, retried) replays instead of double-mutating. |
 | 12 | `redis-outage-equivalent` | **trivially skipped** | See below. |
+| 13 | `subtask-orchestration-and-graph-replay` | **implemented** | Exercises PRNG-sized `dispatchSubtasks`, retry + straggler `cancelTask` + `collectSubtaskResults`, and `GraphAnalyticsEngine` mid-checkpoint crash rollback + `rebuildGraph()` equivalence. |
+| 14 | `approval-gate-lifecycle` | **implemented** | Exercises `requestTaskApproval` (`running -> awaiting_approval`), `rejectTaskApproval` (`rework` + `requeue` with higher fencing token), and `approveTask` (`resume` + `complete` unblocking downstream `evaluateFanIn` dependents). |
+| 15 | `blueprint-and-fleet-scheduler-replay` | **implemented** | Exercises cycle rejection, reverse-declared DAG blueprint instantiation with quorum fan-in, specialist vs Device-backed generalist fleet auto-assignment (`planTaskAssignments`), and `auditStorageIntegrity` (`0` violations). |
 
 Run `gitamesh simulate --help` (or `--scenario <name>` on its own) to
 see each scenario's one-line description from the CLI itself.
@@ -156,16 +159,11 @@ triggering task in `dependencies`:
   escalated to `dead_letter` (the "operator escape hatch" state
   `packages/core/src/state-machines.ts` already documents) rather than
   left waiting on a dependency that will never complete.
-- **`"quorum"` remains unimplemented, on purpose.** `TaskSchema`
-  (`packages/protocol/src/entities.ts`) has no quorum-size or threshold
-  field anywhere — there is nothing to evaluate a quorum against.
-  Inventing a default (e.g. "51%" or "at least 2") would be fabricating
-  schema semantics that don't exist. `evaluateFanIn` treats
-  `"quorum"`-policy tasks as a documented no-op: they simply never
-  auto-unblock through this evaluator until a real threshold field is
-  added to the schema and a companion PR implements it against that
-  field. This is a real, disclosed limitation, not silently-broken
-  behavior.
+- **`"quorum"` is fully implemented.** `TaskSchema.quorum_count` specifies the
+  completion threshold `K` (`1 <= K <= dependencies.length`): `evaluateFanIn`
+  unblocks the task once `>= K` dependencies reach `completed`, and escalates
+  the task to `dead_letter` as soon as `completed + remaining_possible < K`
+  makes quorum mathematically unreachable.
 
 Only tasks currently `"pending"` or `"blocked"` are ever mutated by
 `evaluateFanIn` — those are the only statuses with a state-machine-legal

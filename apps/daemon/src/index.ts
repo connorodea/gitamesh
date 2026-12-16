@@ -1,3 +1,5 @@
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import * as path from "node:path";
 import type { StorageAdapter } from "@gitamesh/core";
 import {
   createFileSqliteStorage,
@@ -5,13 +7,38 @@ import {
 } from "@gitamesh/storage-sqlite";
 import { buildServer } from "./server.js";
 import { parseUnregisteredRepositoryPolicy } from "./collab.js";
-import { mintToken, type Scope } from "./auth.js";
+import { mintToken, verifyToken, type Scope } from "./auth.js";
 import type { RedisSignal } from "./redis-signal.js";
 
 const LEASE_SWEEP_INTERVAL_MS = 5_000;
 
-function parseArgs(argv: string[]): { bootstrapAdminToken: boolean } {
-  return { bootstrapAdminToken: argv.includes("--bootstrap-admin-token") };
+function parseArgs(argv: string[]): { bootstrapAdminToken: boolean; tokenFile?: string } {
+  let tokenFile = process.env.GITAMESH_TOKEN_FILE;
+  for (let i = 0; i < argv.length; i += 1) {
+    if (argv[i] === "--token-file" && argv[i + 1]) {
+      tokenFile = argv[i + 1]!;
+      i += 1;
+    }
+  }
+  return {
+    bootstrapAdminToken: argv.includes("--bootstrap-admin-token"),
+    ...(tokenFile ? { tokenFile } : {}),
+  };
+}
+
+function ensureTokenFile(storage: StorageAdapter, tokenFilePath: string): void {
+  const resolved = path.resolve(tokenFilePath);
+  try {
+    const existing = readFileSync(resolved, "utf8").trim();
+    if (existing.length > 0 && verifyToken(storage, existing)) {
+      return;
+    }
+  } catch {
+    // File doesn't exist yet or isn't readable; mint a fresh admin token below.
+  }
+  mkdirSync(path.dirname(resolved), { recursive: true });
+  const minted = mintToken(storage, ["admin"] as Scope[]);
+  writeFileSync(resolved, `${minted.rawToken}\n`, { encoding: "utf8", mode: 0o600 });
 }
 
 /**
@@ -80,7 +107,7 @@ async function createRedisSignalIfConfigured(
 }
 
 async function main(): Promise<void> {
-  const { bootstrapAdminToken } = parseArgs(process.argv.slice(2));
+  const { bootstrapAdminToken, tokenFile } = parseArgs(process.argv.slice(2));
 
   const storageDriver = (process.env.GITAMESH_STORAGE_DRIVER ?? "sqlite").toLowerCase();
   const dbPath = process.env.GITAMESH_DB_PATH ?? "./gitamesh.db";
@@ -92,9 +119,26 @@ async function main(): Promise<void> {
   // Caddy's job in front of this daemon, not this daemon's.
   const bindHost = process.env.GITAMESH_BIND_HOST === "0.0.0.0" ? "0.0.0.0" : "127.0.0.1";
   const port = Number(process.env.GITAMESH_PORT ?? 8787);
+  const rawRateLimit = process.env.GITAMESH_RATE_LIMIT_PER_MINUTE;
+  const parsedRateLimit =
+    rawRateLimit !== undefined && rawRateLimit.trim() !== ""
+      ? Number(rawRateLimit)
+      : 600;
+  const rateLimitPerMinute =
+    Number.isFinite(parsedRateLimit) && parsedRateLimit >= 1
+      ? Math.floor(parsedRateLimit)
+      : 600;
 
-  const { app, broadcaster, sweepExpiredLeases } = buildServer({
+  const {
+    app,
+    broadcaster,
+    webhookDispatcher,
+    sweepExpiredLeases,
+    sweepStaleAgents,
+    sweepOverdueTasks,
+  } = buildServer({
     storage,
+    rateLimitPerMinute,
     unregisteredRepository: parseUnregisteredRepositoryPolicy(process.env.GITAMESH_UNREGISTERED_REPOSITORY),
   });
 
@@ -104,6 +148,11 @@ async function main(): Promise<void> {
     // (redis://:password@host:port), same redaction discipline as the
     // Postgres connection string / bearer tokens elsewhere in this file.
     app.log.info("redis cross-process signaling enabled");
+  }
+
+  if (tokenFile) {
+    ensureTokenFile(storage, tokenFile);
+    app.log.info({ tokenFile: path.resolve(tokenFile) }, "admin token file ready");
   }
 
   if (bootstrapAdminToken) {
@@ -128,7 +177,24 @@ async function main(): Promise<void> {
     );
   }
 
-  const sweepTimer = setInterval(sweepExpiredLeases, LEASE_SWEEP_INTERVAL_MS);
+  const sweepTimer = setInterval(() => {
+    try {
+      sweepExpiredLeases();
+      sweepStaleAgents();
+      sweepOverdueTasks();
+      void webhookDispatcher.flush().catch((err) => {
+        app.log.error(
+          { err: err instanceof Error ? err.message : String(err) },
+          "webhook dispatch flush failed",
+        );
+      });
+    } catch (err) {
+      app.log.error(
+        { err: err instanceof Error ? err.message : String(err) },
+        "periodic sweep failed",
+      );
+    }
+  }, LEASE_SWEEP_INTERVAL_MS);
   sweepTimer.unref();
 
   await app.listen({ host: bindHost, port });

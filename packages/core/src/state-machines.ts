@@ -54,7 +54,7 @@ export const TASK_TRANSITIONS: Record<TaskState, TaskState[]> = {
     "dead_letter",
   ],
   blocked: ["running", "queued", "cancelled", "dead_letter"],
-  awaiting_approval: ["running", "cancelled", "dead_letter", "completed"],
+  awaiting_approval: ["running", "queued", "cancelled", "dead_letter", "completed"],
   completed: [],
   failed: ["queued", "dead_letter", "cancelled"],
   cancelled: [],
@@ -120,7 +120,7 @@ export function canTransitionAttempt(
 export const AGENT_TRANSITIONS: Record<AgentState, AgentState[]> = {
   registered: ["online", "revoked"],
   online: ["draining", "offline", "stale", "revoked"],
-  draining: ["offline", "revoked"],
+  draining: ["online", "offline", "revoked"],
   offline: ["online", "stale", "revoked"],
   stale: ["online", "offline", "revoked"],
   revoked: [],

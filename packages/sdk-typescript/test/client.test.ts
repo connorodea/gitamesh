@@ -240,4 +240,88 @@ describe("GitameshClient — network failure", () => {
 
     expect(calls[0]?.headers.Authorization).toBeUndefined();
   });
+
+  it("covers repositories, agent update/execute/abort/runtimes, task update/notes/progress/run, messages/ackAll, locks, events, and tokens", async () => {
+    const { fetchImpl, calls } = createFakeFetch({
+      "GET /readyz": { body: { status: "ok" } },
+      "POST /v1/repositories": {
+        status: 201,
+        body: { repository: { repository_id: "repo_1", display_name: "gitamesh" }, replayed: false },
+      },
+      "GET /v1/repositories": { body: { repositories: [{ repository_id: "repo_1" }] } },
+      "PATCH /v1/agents/a1": { body: { agent: { agent_id: "a1", access_mode: "full_access" } } },
+      "POST /v1/agents/a1/execute": {
+        status: 202,
+        body: { execution: { execution_id: "ex_1", agent_id: "a1", status: "running", command: "codex" } },
+      },
+      "POST /v1/agents/a1/abort": { body: { aborted: true, agent_id: "a1" } },
+      "GET /v1/runtimes": { body: { runtimes: [], active_executions: [] } },
+      "PATCH /v1/tasks/t1": { body: { task: { task_id: "t1" }, revision: { revision_id: "rev_1" } } },
+      "POST /v1/tasks/t1/notes": { status: 201, body: { note: { note_id: "n1" } } },
+      "POST /v1/tasks/t1/progress": { status: 201, body: { progress: { event_id: "ev1" }, replayed: false } },
+      "GET /v1/tasks/t1/progress": { body: { events: [], nextCursor: 5 } },
+      "POST /v1/tasks/t1/run": {
+        status: 202,
+        body: { agent_id: "a1", task: { task_id: "t1" }, execution: { execution_id: "ex_2" } },
+      },
+      "POST /v1/messages": { status: 201, body: { message: { message_id: "m1" } } },
+      "GET /v1/messages": { body: { messages: [] } },
+      "POST /v1/messages/m1/ack": { body: { message: { message_id: "m1" }, already_acked: false } },
+      "POST /v1/messages/ack-all": { body: { acked_count: 2, message_ids: ["m1", "m2"] } },
+      "POST /v1/locks": { status: 201, body: { lock: { lock_id: "l1", holder_display_name: "w" } } },
+      "GET /v1/locks": { body: { locks: [] } },
+      "POST /v1/locks/l1/heartbeat": { body: { lock: { lock_id: "l1", holder_display_name: "w" } } },
+      "POST /v1/locks/l1/release": { body: { lock: { lock_id: "l1", holder_display_name: "w" } } },
+      "GET /v1/events": { body: { events: [], nextCursor: 10 } },
+      "POST /v1/tokens": {
+        status: 201,
+        body: { token: { token_id: "tok_1", raw_token: "gm_raw", scopes: ["admin"], created_at: "now", expires_at: null } },
+      },
+      "GET /v1/tokens": { body: { tokens: [{ token_id: "tok_1" }] } },
+      "POST /v1/tokens/tok_1/revoke": { body: { token_id: "tok_1", revoked: true, already_revoked: false } },
+    });
+    const client = new GitameshClient({ baseUrl, token: "gm_t", fetchImpl });
+
+    expect((await client.readyz()).status).toBe("ok");
+    const regRepo = await client.registerRepository({
+      displayName: "gitamesh",
+      gitCommonDir: "/tmp/.git",
+      defaultBranch: "main",
+      repositoryId: "repo_1",
+    });
+    expect(regRepo.repository.repository_id).toBe("repo_1");
+    expect((await client.listRepositories()).repositories).toHaveLength(1);
+    expect((await client.updateAgent("a1", { accessMode: "full_access" })).agent.access_mode).toBe("full_access");
+    expect((await client.executeAgent("a1", { prompt: "ping", repositoryId: "repo_1" })).execution.execution_id).toBe("ex_1");
+    expect((await client.abortAgent("a1", { reason: "stop" })).aborted).toBe(true);
+    expect((await client.listRuntimes()).active_executions).toEqual([]);
+    expect((await client.updateTask("t1", { priority: 90, branch: null })).revision?.revision_id).toBe("rev_1");
+    expect((await client.addTaskNote("t1", { agentId: "a1", body: "done" })).note.note_id).toBe("n1");
+    expect(
+      (
+        await client.reportTaskProgress("t1", {
+          attemptId: "att1",
+          fencingToken: 1,
+          summary: "ok",
+          phase: "verifying",
+          idempotencyKey: "prog-k1",
+        })
+      ).replayed,
+    ).toBe(false);
+    expect((await client.listTaskProgress("t1", { since: 0 })).nextCursor).toBe(5);
+    expect((await client.runTask("t1", { agentId: "a1" })).agent_id).toBe("a1");
+    expect((await client.sendMessage({ from: "a1", to: "all", body: "hi", execute: true })).message.message_id).toBe("m1");
+    expect((await client.listMessages({ to: "a1", unread: true })).messages).toEqual([]);
+    expect((await client.ackMessage("m1", { agentId: "a1" })).already_acked).toBe(false);
+    expect((await client.ackAllMessages({ agentId: "a1" })).acked_count).toBe(2);
+    expect((await client.acquireLock({ agentId: "a1", repositoryId: "repo_1", paths: ["src/**"], ttlSeconds: 60 })).lock.lock_id).toBe("l1");
+    expect((await client.listLocks({ repositoryId: "repo_1" })).locks).toEqual([]);
+    expect((await client.heartbeatLock("l1", { agentId: "a1", ttlSeconds: 120 })).lock.lock_id).toBe("l1");
+    expect((await client.releaseLock("l1", { agentId: "a1" })).lock.lock_id).toBe("l1");
+    expect((await client.listEvents({ since: 0, limit: 10 })).nextCursor).toBe(10);
+    expect((await client.mintToken({ scopes: ["admin"] })).token.raw_token).toBe("gm_raw");
+    expect((await client.listTokens()).tokens).toHaveLength(1);
+    expect((await client.revokeToken("tok_1")).revoked).toBe(true);
+    expect(calls.length).toBeGreaterThanOrEqual(24);
+  });
 });

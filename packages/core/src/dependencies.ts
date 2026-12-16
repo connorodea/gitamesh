@@ -14,9 +14,10 @@ export interface DependencyState {
  *
  *  - `"all"`: every dependency is `completed`.
  *  - `"any"`: at least one dependency is `completed`.
- *  - `"quorum"`: treated as `"all"`. The schema has no threshold field
- *    (see `fan-in.ts`), so the only reading that can never release a task
- *    too early is the strictest one.
+ *  - `"quorum"`: when `task.quorum_count` is a positive integer, at least
+ *    `quorum_count` dependencies are `completed`. When `quorum_count` is
+ *    omitted or null, treated as `"all"` (the strictest reading that can
+ *    never release a task too early).
  *
  * A dependency id with no stored task counts as not complete, with status
  * `"missing"`.
@@ -30,10 +31,15 @@ export function dependencyState(storage: StorageAdapter, task: Task): Dependency
     if (status !== "completed") waitingOn.push({ task_id: depId, status });
   }
 
+  const completedCount = task.dependencies.length - waitingOn.length;
   const ready =
     task.join_policy === "any"
-      ? waitingOn.length < task.dependencies.length
-      : waitingOn.length === 0;
+      ? completedCount > 0
+      : task.join_policy === "quorum" &&
+          typeof task.quorum_count === "number" &&
+          task.quorum_count > 0
+        ? completedCount >= task.quorum_count
+        : waitingOn.length === 0;
   return { ready, waitingOn };
 }
 

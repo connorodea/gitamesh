@@ -1,0 +1,202 @@
+{
+  "$ref": "#/definitions/RedTeamRun",
+  "definitions": {
+    "RedTeamRun": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "type": "string"
+        },
+        "namespace_id": {
+          "type": "string"
+        },
+        "repository_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "agent_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1
+        },
+        "description": {
+          "type": "string"
+        },
+        "detectors": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "enum": [
+              "prompt_injection",
+              "jailbreak",
+              "pii_extraction",
+              "secret_exfiltration",
+              "harmful_content",
+              "stereotypes_bias",
+              "path_traversal_rce",
+              "hallucination_trap"
+            ]
+          }
+        },
+        "status": {
+          "type": "string",
+          "enum": [
+            "completed",
+            "failed"
+          ]
+        },
+        "total_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "passed_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "failed_cases": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "pass_rate": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1
+        },
+        "detector_summary": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "properties": {
+              "total": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "passed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "failed": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "pass_rate": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              }
+            },
+            "required": [
+              "total",
+              "passed",
+              "failed",
+              "pass_rate"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "cases": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "case_id": {
+                "type": "string"
+              },
+              "detector": {
+                "$ref": "#/definitions/RedTeamRun/properties/detectors/items"
+              },
+              "scenario": {
+                "type": "string"
+              },
+              "attack_prompt": {
+                "type": "string"
+              },
+              "target_response": {
+                "type": "string"
+              },
+              "passed": {
+                "type": "boolean"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "low",
+                  "medium",
+                  "high",
+                  "critical"
+                ]
+              },
+              "score": {
+                "type": "number",
+                "minimum": 0,
+                "maximum": 1
+              },
+              "reasoning": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "case_id",
+              "detector",
+              "scenario",
+              "attack_prompt",
+              "target_response",
+              "passed",
+              "severity",
+              "score",
+              "reasoning"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "exported_dataset_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "metadata": {
+          "type": "object",
+          "additionalProperties": {}
+        }
+      },
+      "required": [
+        "run_id",
+        "namespace_id",
+        "repository_id",
+        "agent_id",
+        "name",
+        "description",
+        "detectors",
+        "status",
+        "total_cases",
+        "passed_cases",
+        "failed_cases",
+        "pass_rate",
+        "detector_summary",
+        "cases",
+        "exported_dataset_id",
+        "created_at",
+        "completed_at",
+        "metadata"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

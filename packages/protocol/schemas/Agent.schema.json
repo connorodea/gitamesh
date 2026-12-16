@@ -56,6 +56,15 @@
             "revoked"
           ]
         },
+        "access_mode": {
+          "type": "string",
+          "enum": [
+            "default",
+            "auto_edit",
+            "plan",
+            "full_access"
+          ]
+        },
         "last_heartbeat_at": {
           "anyOf": [
             {

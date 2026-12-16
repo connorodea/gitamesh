@@ -77,4 +77,42 @@ describe("resolveConfig", () => {
       tokenSource: "config",
     });
   });
+
+  it("resolves accessMode from GITAMESH_ACCESS_MODE or .gitamesh/config.yaml", async () => {
+    const dir = await makeTmpDir();
+    await fs.mkdir(path.join(dir, ".gitamesh"), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, ".gitamesh", "config.yaml"),
+      "daemonUrl: http://127.0.0.1:8787\naccessMode: full_access\n",
+    );
+
+    const fromFile = await resolveConfig(dir, {});
+    expect(fromFile.accessMode).toBe("full_access");
+
+    const fromEnv = await resolveConfig(dir, { GITAMESH_ACCESS_MODE: "plan" });
+    expect(fromEnv.accessMode).toBe("plan");
+  });
+
+  it("resolves loopmemStore/loopmemBin from .gitamesh/config.yaml and falls back cleanly when an external /Volumes drive is unmounted", async () => {
+    const dir = await makeTmpDir();
+    const localFallback = path.join(dir, "local-fallback-loopmem");
+    await fs.mkdir(path.join(dir, ".gitamesh"), { recursive: true });
+    await fs.writeFile(
+      path.join(dir, ".gitamesh", "config.yaml"),
+      `daemonUrl: http://127.0.0.1:8787\nloopmemStore: /Volumes/__gitamesh_unmounted_gdrive_test__/Gitamesh/memory/loopmem\nloopmemBin: /custom/bin/loopmem\n`,
+    );
+
+    const unplugged = await resolveConfig(dir, {
+      GITAMESH_LOOPMEM_FALLBACK_STORE: localFallback,
+    });
+    expect(unplugged.loopmem).toEqual({
+      executable: "/custom/bin/loopmem",
+      storeRoot: localFallback,
+    });
+
+    const disabledOnUnplug = await resolveConfig(dir, {
+      GITAMESH_LOOPMEM_FALLBACK_STORE: "",
+    });
+    expect(disabledOnUnplug.loopmem).toBeUndefined();
+  });
 });

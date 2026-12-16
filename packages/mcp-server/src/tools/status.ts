@@ -1,7 +1,7 @@
 import { z } from "zod";
-import { TASK_STATES } from "@gitamesh/protocol";
+import { AccessModeSchema, TASK_STATES, type AccessMode } from "@gitamesh/protocol";
 import type { DaemonClient } from "../internal-client.js";
-import { ToolErrorSchema, type ToolError } from "../tool-result.js";
+import { ToolErrorSchema, fromDaemonResult, type ToolError } from "../tool-result.js";
 
 export const StatusInputSchema = z.object({
   repositoryId: z
@@ -30,6 +30,7 @@ const StatusSuccessSchema = z.object({
     .optional(),
   config: z.object({
     daemonUrl: z.string(),
+    accessMode: AccessModeSchema.optional(),
   }),
 });
 export type StatusSuccess = z.infer<typeof StatusSuccessSchema>;
@@ -68,13 +69,18 @@ export async function handleStatus(
   input: StatusInput,
   client: DaemonClient,
   daemonUrl: string,
+  accessMode?: AccessMode,
 ): Promise<StatusOutput> {
+  const configBlock = {
+    daemonUrl,
+    ...(accessMode ? { accessMode } : {}),
+  };
   const health = await client.healthz();
   if (!health.ok) {
     return {
       ok: true,
       daemon: { reachable: false },
-      config: { daemonUrl },
+      config: configBlock,
     };
   }
 
@@ -96,6 +102,107 @@ export async function handleStatus(
     daemon: { reachable: true, status: (health.data as { status: string }).status },
     tasks,
     claims,
-    config: { daemonUrl },
+    config: configBlock,
   };
+}
+
+export const GetSchemaInputSchema = z.object({});
+
+export async function handleGetSchema(
+  client: DaemonClient,
+): Promise<Record<string, unknown> | ToolError> {
+  const result = await client.getSchemaStatus();
+  return fromDaemonResult(result, (data) => ({
+    ok: true as const,
+    ...data,
+  }));
+}
+
+export const AdminIntegrityInputSchema = z.object({});
+
+export async function handleAdminIntegrity(
+  client: DaemonClient,
+): Promise<Record<string, unknown> | ToolError> {
+  const result = await client.getAdminIntegrity();
+  return fromDaemonResult(result, (data) => ({
+    ok: true as const,
+    ...data,
+  }));
+}
+
+export const AdminCompactInputSchema = z.object({
+  retainEventsDays: z
+    .number()
+    .nonnegative()
+    .max(3650)
+    .optional()
+    .describe("Prune projected/dispatched events older than this many days."),
+  retainWebhookDeliveriesDays: z
+    .number()
+    .nonnegative()
+    .max(3650)
+    .optional()
+    .describe("Prune settled webhook delivery ledger rows older than this many days."),
+  retainIdempotencyDays: z
+    .number()
+    .nonnegative()
+    .max(3650)
+    .optional()
+    .describe("Prune cached idempotency records older than this many days."),
+  retainReleasedLocksDays: z
+    .number()
+    .nonnegative()
+    .max(3650)
+    .optional()
+    .describe("Prune released advisory path locks older than this many days."),
+  dryRun: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("When true, report candidate row counts without deleting rows."),
+});
+export type AdminCompactInput = z.infer<typeof AdminCompactInputSchema>;
+
+export async function handleAdminCompact(
+  input: AdminCompactInput,
+  client: DaemonClient,
+): Promise<Record<string, unknown> | ToolError> {
+  const body: Record<string, unknown> = { dry_run: Boolean(input.dryRun) };
+  if (input.retainEventsDays !== undefined) body.retain_events_days = input.retainEventsDays;
+  if (input.retainWebhookDeliveriesDays !== undefined)
+    body.retain_webhook_deliveries_days = input.retainWebhookDeliveriesDays;
+  if (input.retainIdempotencyDays !== undefined)
+    body.retain_idempotency_days = input.retainIdempotencyDays;
+  if (input.retainReleasedLocksDays !== undefined)
+    body.retain_released_locks_days = input.retainReleasedLocksDays;
+  const result = await client.compactStorage(body);
+  return fromDaemonResult(result, (data) => ({
+    ok: true as const,
+    ...data,
+  }));
+}
+
+export const AdminRestoreInputSchema = z.object({
+  snapshot: z
+    .record(z.string(), z.unknown())
+    .describe("Portable snapshot JSON exported from GET /v1/admin/snapshot."),
+  dryRun: z
+    .boolean()
+    .optional()
+    .default(false)
+    .describe("When true, validates and previews counts without writing to storage."),
+});
+
+export async function handleAdminRestore(
+  input: z.infer<typeof AdminRestoreInputSchema>,
+  client: DaemonClient,
+): Promise<Record<string, unknown> | ToolError> {
+  const res = await client.restoreAdminSnapshot({
+    snapshot: input.snapshot,
+    dry_run: Boolean(input.dryRun),
+  });
+  return fromDaemonResult(res, (data) => ({
+    ok: true as const,
+    ...data,
+  }));
 }

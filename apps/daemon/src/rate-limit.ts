@@ -30,6 +30,13 @@ export class RateLimiter {
     }
     const cutoff = now - WINDOW_MS;
     win.timestamps = win.timestamps.filter((t) => t > cutoff);
+    if (win.timestamps.length === 0 && this.windows.size > 256) {
+      for (const [k, w] of this.windows) {
+        if (k !== key && w.timestamps.every((t) => t <= cutoff)) {
+          this.windows.delete(k);
+        }
+      }
+    }
     if (win.timestamps.length >= this.limit) {
       const oldest = win.timestamps[0]!;
       return { allowed: false, retryAfterMs: oldest + WINDOW_MS - now };
