@@ -14,6 +14,8 @@ import { registerMessageRoutes } from "./routes/messages.js";
 import { registerLockRoutes } from "./routes/locks.js";
 import { registerRepositoryRoutes } from "./routes/repositories.js";
 import { registerOrchestrationRoutes } from "./routes/orchestration.js";
+import { registerArchitecture } from "./architecture/routes.js";
+import type { ArchitectureProvider } from "@gitamesh/protocol";
 import type { UnregisteredRepositoryPolicy } from "./collab.js";
 
 export interface BuildServerOptions {
@@ -27,6 +29,11 @@ export interface BuildServerOptions {
    * `warnings` entry; `refuse` answers 404. See collab.ts.
    */
   unregisteredRepository?: UnregisteredRepositoryPolicy;
+  /** Optional trusted architecture intelligence provider + approved repository allowlist. */
+  architecture?: {
+    provider: ArchitectureProvider | null;
+    allowedRepos: Iterable<string>;
+  };
 }
 
 export interface BuiltServer {
@@ -110,6 +117,16 @@ export function buildServer(options: BuildServerOptions): BuiltServer {
     registerLockRoutes(app, storage, broadcaster, rateLimiter, repositoryPolicy);
     registerRepositoryRoutes(app, storage, broadcaster, rateLimiter);
     registerOrchestrationRoutes(app, storage, engine, broadcaster, rateLimiter);
+    if (options.architecture) {
+      registerArchitecture(
+        app,
+        storage,
+        broadcaster,
+        options.architecture.provider,
+        options.architecture.allowedRepos,
+        rateLimiter,
+      );
+    }
   });
 
   const sweepExpiredLeases = () => {

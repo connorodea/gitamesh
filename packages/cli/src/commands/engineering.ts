@@ -5,6 +5,7 @@ import { Command } from "commander";
 
 import { resolveSettings } from "../config.js";
 import type { CliDeps } from "../context.js";
+import { registerArchitectureCommands } from "./architecture.js";
 
 const COMMANDS = ["doctor", "status", "plan", "next", "audit", "run", "verify", "reconcile"] as const;
 const PROTOCOL = "gitamesh-engineering/1";
@@ -130,4 +131,5 @@ export function registerEngineeringCommands(program: Command, deps: CliDeps): vo
     if (name === "run" || name === "verify" || name === "reconcile") command.option("--dry-run", "request preview only");
     command.action(async () => { await delegate(name, program.args.slice(2), command.opts<EngineeringOptions>(), deps); });
   }
+  registerArchitectureCommands(engineering, deps);
 }

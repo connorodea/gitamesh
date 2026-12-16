@@ -52,6 +52,7 @@ import {
   RegisterRepositoryInputSchema, handleRegisterRepository,
   ListRepositoriesInputSchema, handleListRepositories,
 } from "./tools/repositories.js";
+import { registerArchitectureTools } from "./tools/architecture.js";
 
 /**
  * Wraps any structured result (always a plain, schema-validated object —
@@ -453,6 +454,8 @@ export function createMcpServer(config: GitameshMcpConfig): McpServer {
     },
     async (input) => toCallToolResult(await handleMemoryContext(input, memoryClient)),
   );
+
+  registerArchitectureTools(server, client, toCallToolResult);
 
   return server;
 }

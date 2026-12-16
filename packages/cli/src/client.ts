@@ -229,6 +229,37 @@ export class GitameshClient {
     return this.request("POST", `/v1/claims/${encodeURIComponent(claimId)}/release`);
   }
 
+  // --- architecture ----------------------------------------------------------
+
+  async architectureRead(
+    action: string,
+    query?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ protocol: string; command: string; ok: boolean; result: unknown }> {
+    const flat: ListQuery = {};
+    if (query) {
+      for (const [k, v] of Object.entries(query)) {
+        if (v === undefined) continue;
+        flat[k] = Array.isArray(v) ? JSON.stringify(v) : (v as string | number | boolean);
+      }
+    }
+    return this.request("GET", `/v1/engineering/architecture/${encodeURIComponent(action)}`, {
+      query: flat,
+      signal,
+    });
+  }
+
+  async architectureWrite(
+    action: string,
+    body?: Record<string, unknown>,
+    signal?: AbortSignal,
+  ): Promise<{ protocol: string; command: string; ok: boolean; result: unknown }> {
+    return this.request("POST", `/v1/engineering/architecture/${encodeURIComponent(action)}`, {
+      body: body ?? {},
+      signal,
+    });
+  }
+
   // --- internals -------------------------------------------------------------
 
   private buildUrl(path: string, query?: ListQuery): string {
@@ -246,9 +277,9 @@ export class GitameshClient {
   private async request<T>(
     method: "GET" | "POST" | "PATCH",
     path: string,
-    opts: { body?: unknown; query?: ListQuery; auth?: boolean } = {},
+    opts: { body?: unknown; query?: ListQuery; auth?: boolean; signal?: AbortSignal } = {},
   ): Promise<T> {
-    const { body, query, auth = true } = opts;
+    const { body, query, auth = true, signal } = opts;
     const url = this.buildUrl(path, query);
     const headers: Record<string, string> = { Accept: "application/json" };
     if (body !== undefined) {
@@ -264,6 +295,7 @@ export class GitameshClient {
         method,
         headers,
         body: body !== undefined ? JSON.stringify(body) : undefined,
+        ...(signal ? { signal } : {}),
       });
     } catch (error) {
       throw new GitameshClientError({

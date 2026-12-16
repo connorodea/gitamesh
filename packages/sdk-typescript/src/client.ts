@@ -361,6 +361,33 @@ export class GitameshClient {
     });
   }
 
+  // --- architecture -------------------------------------------------------------
+
+  async architectureRead<T = unknown>(
+    action: string,
+    query?: Record<string, unknown>,
+  ): Promise<{ protocol: string; command: string; ok: boolean; result: T }> {
+    const flat: Record<string, QueryValue> = {};
+    if (query) {
+      for (const [k, v] of Object.entries(query)) {
+        if (v === undefined) continue;
+        flat[k] = Array.isArray(v) ? JSON.stringify(v) : (v as QueryValue);
+      }
+    }
+    return this.request("GET", `/v1/engineering/architecture/${encodeURIComponent(action)}`, { query: flat });
+  }
+
+  async architectureWrite<T = unknown>(
+    action: string,
+    body?: Record<string, unknown>,
+    opts?: { idempotencyKey?: string },
+  ): Promise<{ protocol: string; command: string; ok: boolean; result: T }> {
+    return this.request("POST", `/v1/engineering/architecture/${encodeURIComponent(action)}`, {
+      body: body ?? {},
+      idempotencyKey: opts?.idempotencyKey,
+    });
+  }
+
   // --- events / WebSocket stream -------------------------------------------------
 
   /**
