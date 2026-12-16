@@ -9,6 +9,32 @@ export function architectureError(code: string, detail: string, status = 409): n
   throw new GitameshError({ type: `https://gitamesh.dev/problems/architecture/${code}`, title: code, status, detail });
 }
 type ContractView = { contract: RemediationContract; task_id: string; state: "proposed" | "approved" | "stale" | "resolved" };
+export interface IncrementalInvalidation {
+  changed_paths: string[];
+  affected_paths: string[];
+  affected_components: string[];
+  reusable_components: { component_id: string; digest: string }[];
+}
+
+export interface ProvenanceRecord {
+  artifact_kind: "snapshot" | "contract" | "receipt";
+  artifact_id: string;
+  artifact_digest: string;
+  repository_id: string;
+  revision: string;
+  task_id: string;
+  execution_id: string;
+  attempt_id: string;
+  parent_execution_id: string | null;
+  parent_chain: string[];
+  agent_id: string;
+  workspace_session_id: string;
+  contract_digest: string | null;
+  input_snapshot: string | null;
+  validation_results: { passed: boolean; checks_count: number } | null;
+  completed_at: string;
+}
+
 export interface ArchitectureView {
   repository_id: string; snapshots: Snapshot[]; current_snapshot: string | null; verified_baseline: string | null;
   findings: { finding: Finding; snapshot_id: string; state: "detected" | "stale" | "resolved" | "reopened" }[];
@@ -189,8 +215,10 @@ export class ArchitectureAdapter {
         const before = this.view(snapshot.repository_id);
         const prior = before.snapshots.find(s => s.snapshot_id === before.current_snapshot);
         if (prior && prior.snapshot_id !== snapshot.snapshot_id) {
-          const changed = changedPaths(prior, snapshot);
-          if (changed.length || prior.revision !== snapshot.revision || prior.configuration_digest !== snapshot.configuration_digest) this.invalidate(execution, prior.snapshot_id, changed);
+          const invalidation = incrementalInvalidation(prior, snapshot);
+          if (invalidation.changed_paths.length || prior.revision !== snapshot.revision || prior.configuration_digest !== snapshot.configuration_digest) {
+            this.invalidate(execution, prior.snapshot_id, invalidation);
+          }
         }
         this.emit(snapshot.repository_id, "architecture.snapshot.created", { snapshot }, execution);
         for (const finding of snapshot.findings) this.emit(snapshot.repository_id, before.findings.some(f => f.finding.finding_id === finding.finding_id) ? "architecture.finding.updated" : "architecture.finding.detected", { finding, snapshot_id: snapshot.snapshot_id }, execution);
@@ -199,8 +227,14 @@ export class ArchitectureAdapter {
     });
   }
 
-  private invalidate(execution: Execution, snapshotId: string, paths: string[]) {
-    this.emit(execution.repository_id, "architecture.snapshot.invalidated", { snapshot_id: snapshotId, paths }, execution);
+  private invalidate(execution: Execution, snapshotId: string, invalidation: IncrementalInvalidation) {
+    this.emit(execution.repository_id, "architecture.snapshot.invalidated", {
+      snapshot_id: snapshotId,
+      paths: invalidation.changed_paths,
+      affected_paths: invalidation.affected_paths,
+      affected_components: invalidation.affected_components,
+      reusable_components: invalidation.reusable_components,
+    }, execution);
     for (const c of this.view(execution.repository_id).contracts.filter(c => c.contract.input_snapshot === snapshotId && c.state !== "resolved")) {
       const task = this.storage.getTask(c.task_id)!;
       if (["pending", "queued", "awaiting_approval"].includes(task.status)) this.storage.saveTask({ ...task, status: "blocked", updated_at: this.storage.now() });
@@ -314,6 +348,93 @@ export class ArchitectureAdapter {
     if (!contract || contract.state !== "resolved") architectureError("verification-required", "Architecture remediation requires independent validation and reconciliation");
   }
 
+  lineage(repositoryId: string): ProvenanceRecord[] {
+    const view = this.view(repositoryId);
+    const parentOf = new Map<string, string | null>();
+    for (const s of view.snapshots) parentOf.set(s.execution.attempt_id, s.execution.parent_execution_id);
+    for (const c of view.contracts) parentOf.set(c.contract.execution.attempt_id, c.contract.execution.parent_execution_id);
+    for (const r of view.receipts) parentOf.set(r.execution.attempt_id, r.execution.parent_execution_id);
+    const chain = (attemptId: string): string[] => {
+      const out: string[] = [];
+      let cursor = parentOf.get(attemptId) ?? null;
+      const seen = new Set<string>([attemptId]);
+      while (cursor && !seen.has(cursor)) {
+        seen.add(cursor);
+        out.push(cursor);
+        cursor = parentOf.get(cursor) ?? null;
+      }
+      return out;
+    };
+    const records: ProvenanceRecord[] = [];
+    for (const s of view.snapshots) {
+      records.push({
+        artifact_kind: "snapshot",
+        artifact_id: s.snapshot_id,
+        artifact_digest: digest(s),
+        repository_id: s.repository_id,
+        revision: s.revision,
+        task_id: s.execution.task_id,
+        execution_id: s.execution.execution_id,
+        attempt_id: s.execution.attempt_id,
+        parent_execution_id: s.execution.parent_execution_id,
+        parent_chain: chain(s.execution.attempt_id),
+        agent_id: s.execution.agent_id,
+        workspace_session_id: s.execution.workspace_session_id,
+        contract_digest: null,
+        input_snapshot: null,
+        validation_results: null,
+        completed_at: s.generated_at,
+      });
+    }
+    for (const c of view.contracts) {
+      records.push({
+        artifact_kind: "contract",
+        artifact_id: c.contract.contract_id,
+        artifact_digest: digest(c.contract),
+        repository_id: c.contract.repository_id,
+        revision: c.contract.expected_revision,
+        task_id: c.contract.execution.task_id,
+        execution_id: c.contract.execution.execution_id,
+        attempt_id: c.contract.execution.attempt_id,
+        parent_execution_id: c.contract.execution.parent_execution_id,
+        parent_chain: chain(c.contract.execution.attempt_id),
+        agent_id: c.contract.execution.agent_id,
+        workspace_session_id: c.contract.execution.workspace_session_id,
+        contract_digest: digest(c.contract),
+        input_snapshot: c.contract.input_snapshot,
+        validation_results: null,
+        completed_at: c.contract.created_at,
+      });
+    }
+    for (const r of view.receipts) {
+      records.push({
+        artifact_kind: "receipt",
+        artifact_id: r.receipt_id,
+        artifact_digest: digest(r),
+        repository_id: r.repository_id,
+        revision: r.execution.revision,
+        task_id: r.execution.task_id,
+        execution_id: r.execution.execution_id,
+        attempt_id: r.execution.attempt_id,
+        parent_execution_id: r.execution.parent_execution_id,
+        parent_chain: chain(r.execution.attempt_id),
+        agent_id: r.execution.agent_id,
+        workspace_session_id: r.execution.workspace_session_id,
+        contract_digest: r.contract_digest,
+        input_snapshot: r.input_snapshot,
+        validation_results: { passed: r.passed, checks_count: r.checks.length },
+        completed_at: r.completed_at,
+      });
+    }
+    return records;
+  }
+
+  resolveProvenance(repositoryId: string, artifactId: string): ProvenanceRecord {
+    const record = this.lineage(repositoryId).find(r => r.artifact_id === artifactId);
+    if (!record) architectureError("artifact-not-found", artifactId, 404);
+    return record;
+  }
+
   fail(holder: Holder, message: string) {
     return this.storage.transaction(() => {
       const execution = this.execution(holder);
@@ -330,6 +451,40 @@ function FindingSchemaParse(value: unknown) { return FindingSchema.parse(value);
 export function changedPaths(before: Snapshot, after: Snapshot): string[] {
   const old = new Map(before.sources.map(s => [s.path, s.digest])), next = new Map(after.sources.map(s => [s.path, s.digest]));
   return [...new Set([...old.keys(), ...next.keys()])].filter(p => old.get(p) !== next.get(p)).sort();
+}
+export function incrementalInvalidation(before: Snapshot, after: Snapshot): IncrementalInvalidation {
+  const changed = changedPaths(before, after);
+  const affected = new Set(changed);
+  const edges = [...before.dependencies, ...after.dependencies];
+  let expanded = true;
+  while (expanded) {
+    expanded = false;
+    for (const edge of edges) {
+      if (affected.has(edge.to) && !affected.has(edge.from)) {
+        affected.add(edge.from);
+        expanded = true;
+      }
+    }
+  }
+  const sourceDigest = new Map(after.sources.map(s => [s.path, s.digest]));
+  const affectedComponents: string[] = [];
+  const reusableComponents: { component_id: string; digest: string }[] = [];
+  for (const component of after.components) {
+    if (component.paths.some(p => affected.has(p))) {
+      affectedComponents.push(component.component_id);
+    } else {
+      reusableComponents.push({
+        component_id: component.component_id,
+        digest: digest(component.paths.map(p => [p, sourceDigest.get(p) ?? null])),
+      });
+    }
+  }
+  return {
+    changed_paths: changed,
+    affected_paths: [...affected].sort(),
+    affected_components: affectedComponents.sort(),
+    reusable_components: reusableComponents.sort((a, b) => a.component_id.localeCompare(b.component_id)),
+  };
 }
 export function sharedDependencies(snapshot: Snapshot, paths: string[]): string[] {
   const affected = new Set(paths);

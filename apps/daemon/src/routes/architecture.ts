@@ -37,6 +37,7 @@ export function registerArchitectureRoutes(app: FastifyInstance, storage: Storag
       return {
         ok: true,
         ...view,
+        lineage: adapter.lineage(request.params.repositoryId),
         diff: current ? classifyFindings(current, baseline) : null,
         semantic_conflicts: current ? semanticConflicts(current, activeTargets) : [],
         scheduling_enabled: false,

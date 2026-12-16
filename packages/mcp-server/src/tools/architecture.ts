@@ -16,7 +16,11 @@ export async function readArchitecture(client: DaemonClient, input: z.infer<type
   if (selection === "dependencies") data = snapshot?.dependencies ?? [];
   if (selection === "findings") data = view.findings;
   if (selection === "evidence") data = view.receipts;
-  if (selection === "lineage") data = { snapshots: view.snapshots.map((s: any) => ({ snapshot_id: s.snapshot_id, execution: s.execution })), receipts: view.receipts.map((r: any) => ({ receipt_id: r.receipt_id, execution: r.execution, input_snapshot: r.input_snapshot, candidate_snapshot: r.candidate_snapshot })) };
+  if (selection === "lineage") data = {
+    records: view.lineage ?? [],
+    snapshots: view.snapshots.map((s: any) => ({ snapshot_id: s.snapshot_id, execution: s.execution })),
+    receipts: view.receipts.map((r: any) => ({ receipt_id: r.receipt_id, execution: r.execution, input_snapshot: r.input_snapshot, candidate_snapshot: r.candidate_snapshot })),
+  };
   if (selection === "affected") {
     const affected = new Set(input.paths); let changed = true;
     while (changed) { changed = false; for (const edge of snapshot?.dependencies ?? []) if (affected.has(edge.to) && !affected.has(edge.from)) { affected.add(edge.from); changed = true; } }
