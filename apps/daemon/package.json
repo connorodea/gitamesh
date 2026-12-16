@@ -23,6 +23,7 @@
   },
   "dependencies": {
     "@fastify/websocket": "^11.0.2",
+    "@gitamesh/archintel": "workspace:*",
     "@gitamesh/core": "workspace:*",
     "@gitamesh/protocol": "workspace:*",
     "@gitamesh/storage-postgres": "workspace:*",

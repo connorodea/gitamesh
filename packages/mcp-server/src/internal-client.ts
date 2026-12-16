@@ -264,6 +264,14 @@ export class DaemonClient {
     return this.request("GET", "/v1/events", { query });
   }
 
+  architectureRead(repositoryId: string): Promise<DaemonResult<Record<string, unknown>>> {
+    return this.request("GET", `/v1/architecture/${encodeURIComponent(repositoryId)}`);
+  }
+
+  architectureWrite(repositoryId: string, operation: "request" | "propose", body: unknown): Promise<DaemonResult<Record<string, unknown>>> {
+    return this.request("POST", `/v1/architecture/${encodeURIComponent(repositoryId)}/${operation}`, { body });
+  }
+
   // --- internals ----------------------------------------------------------------
 
   private buildUrl(path: string, query?: ListQuery): string {

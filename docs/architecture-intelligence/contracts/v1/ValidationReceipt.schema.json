@@ -1,0 +1,157 @@
+{
+  "$ref": "#/definitions/ValidationReceipt",
+  "definitions": {
+    "ValidationReceipt": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "number",
+          "const": 1
+        },
+        "receipt_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "repository_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "target_kind": {
+          "type": "string",
+          "enum": [
+            "snapshot",
+            "remediation"
+          ]
+        },
+        "target_id": {
+          "$ref": "#/definitions/ValidationReceipt/properties/receipt_id"
+        },
+        "input_snapshot": {
+          "$ref": "#/definitions/ValidationReceipt/properties/receipt_id"
+        },
+        "candidate_snapshot": {
+          "$ref": "#/definitions/ValidationReceipt/properties/receipt_id"
+        },
+        "contract_digest": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ValidationReceipt/properties/receipt_id"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "execution": {
+          "type": "object",
+          "properties": {
+            "repository_id": {
+              "$ref": "#/definitions/ValidationReceipt/properties/repository_id"
+            },
+            "revision": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{40}$"
+            },
+            "task_id": {
+              "$ref": "#/definitions/ValidationReceipt/properties/repository_id"
+            },
+            "execution_id": {
+              "$ref": "#/definitions/ValidationReceipt/properties/repository_id"
+            },
+            "attempt_id": {
+              "$ref": "#/definitions/ValidationReceipt/properties/repository_id"
+            },
+            "workspace_session_id": {
+              "$ref": "#/definitions/ValidationReceipt/properties/repository_id"
+            },
+            "agent_id": {
+              "$ref": "#/definitions/ValidationReceipt/properties/repository_id"
+            },
+            "fencing_token": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parent_execution_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/ValidationReceipt/properties/repository_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repository_id",
+            "revision",
+            "task_id",
+            "execution_id",
+            "attempt_id",
+            "workspace_session_id",
+            "agent_id",
+            "fencing_token",
+            "parent_execution_id"
+          ],
+          "additionalProperties": false
+        },
+        "checks": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 2000
+              },
+              "exit_code": {
+                "type": "integer"
+              },
+              "passed_count": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "evidence_digest": {
+                "$ref": "#/definitions/ValidationReceipt/properties/receipt_id"
+              }
+            },
+            "required": [
+              "command",
+              "exit_code",
+              "passed_count",
+              "evidence_digest"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "completed_at": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "schema_version",
+        "receipt_id",
+        "repository_id",
+        "target_kind",
+        "target_id",
+        "input_snapshot",
+        "candidate_snapshot",
+        "contract_digest",
+        "execution",
+        "checks",
+        "passed",
+        "completed_at"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

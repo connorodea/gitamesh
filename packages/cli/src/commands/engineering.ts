@@ -5,6 +5,7 @@ import { Command } from "commander";
 
 import { resolveSettings } from "../config.js";
 import type { CliDeps } from "../context.js";
+import { registerArchitectureCommands } from "./engineering/architecture.js";
 
 const COMMANDS = ["doctor", "status", "plan", "next", "audit", "run", "verify", "reconcile"] as const;
 const PROTOCOL = "gitamesh-engineering/1";
@@ -107,6 +108,7 @@ export function registerEngineeringCommands(program: Command, deps: CliDeps): vo
       writeOut: (str) => deps.sink.log(str.replace(/\n$/, "")),
       writeErr: (str) => deps.sink.error(str.replace(/\n$/, "")),
     });
+  registerArchitectureCommands(engineering, deps);
   for (const name of COMMANDS) {
     const command = engineering.command(name === "verify" ? "verify <task>" : name)
       .description(`Run the repository adapter's ${name} command`)

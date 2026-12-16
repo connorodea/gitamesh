@@ -23,6 +23,9 @@ importers:
       '@fastify/websocket':
         specifier: ^11.0.2
         version: 11.3.0
+      '@gitamesh/archintel':
+        specifier: workspace:*
+        version: link:../../packages/archintel
       '@gitamesh/core':
         specifier: workspace:*
         version: link:../../packages/core
@@ -125,8 +128,36 @@ importers:
         specifier: ^5.7.3
         version: 5.9.3
 
+  packages/archintel:
+    dependencies:
+      '@gitamesh/core':
+        specifier: workspace:*
+        version: link:../core
+      '@gitamesh/protocol':
+        specifier: workspace:*
+        version: link:../protocol
+      zod:
+        specifier: ^3.24.1
+        version: 3.25.76
+    devDependencies:
+      tsx:
+        specifier: ^4.19.2
+        version: 4.23.6
+      typescript:
+        specifier: ^5.7.3
+        version: 5.9.3
+      vitest:
+        specifier: ^3.0.5
+        version: 3.2.7(@types/node@22.20.1)(jiti@1.21.7)(tsx@4.23.6)
+      zod-to-json-schema:
+        specifier: ^3.24.1
+        version: 3.25.2(zod@3.25.76)
+
   packages/cli:
     dependencies:
+      '@gitamesh/archintel':
+        specifier: workspace:*
+        version: link:../archintel
       '@gitamesh/git-adapter':
         specifier: workspace:*
         version: link:../git-adapter

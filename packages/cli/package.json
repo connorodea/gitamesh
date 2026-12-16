@@ -22,6 +22,7 @@
     "test": "vitest run --root ../.. packages/cli"
   },
   "dependencies": {
+    "@gitamesh/archintel": "workspace:*",
     "@gitamesh/git-adapter": "workspace:*",
     "@gitamesh/protocol": "workspace:*",
     "commander": "^13.1.0"

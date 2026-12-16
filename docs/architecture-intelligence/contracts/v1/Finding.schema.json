@@ -1,0 +1,100 @@
+{
+  "$ref": "#/definitions/Finding",
+  "definitions": {
+    "Finding": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "number",
+          "const": 1
+        },
+        "finding_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "repository_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "rule_id": {
+          "$ref": "#/definitions/Finding/properties/repository_id"
+        },
+        "severity": {
+          "type": "string",
+          "enum": [
+            "advisory",
+            "warning",
+            "error"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1000
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/Finding/properties/repository_id"
+          },
+          "maxItems": 100
+        },
+        "evidence": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "$ref": "#/definitions/Finding/properties/paths/items"
+              },
+              "line": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "end_line": {
+                "type": "integer",
+                "exclusiveMinimum": 0
+              },
+              "digest": {
+                "$ref": "#/definitions/Finding/properties/finding_id"
+              }
+            },
+            "required": [
+              "path",
+              "line",
+              "end_line",
+              "digest"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 1,
+          "maxItems": 100
+        }
+      },
+      "required": [
+        "schema_version",
+        "finding_id",
+        "repository_id",
+        "rule_id",
+        "severity",
+        "title",
+        "paths",
+        "components",
+        "evidence"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}

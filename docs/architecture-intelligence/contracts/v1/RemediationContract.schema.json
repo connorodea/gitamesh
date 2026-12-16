@@ -1,0 +1,166 @@
+{
+  "$ref": "#/definitions/RemediationContract",
+  "definitions": {
+    "RemediationContract": {
+      "type": "object",
+      "properties": {
+        "schema_version": {
+          "type": "number",
+          "const": 1
+        },
+        "contract_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "repository_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 256
+        },
+        "finding_id": {
+          "$ref": "#/definitions/RemediationContract/properties/contract_id"
+        },
+        "input_snapshot": {
+          "$ref": "#/definitions/RemediationContract/properties/contract_id"
+        },
+        "expected_revision": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{40}$"
+        },
+        "paths": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1024
+          },
+          "minItems": 1,
+          "maxItems": 100
+        },
+        "components": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RemediationContract/properties/repository_id"
+          },
+          "maxItems": 100
+        },
+        "shared_contracts": {
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/RemediationContract/properties/repository_id"
+          },
+          "maxItems": 100
+        },
+        "acceptance_rule": {
+          "$ref": "#/definitions/RemediationContract/properties/repository_id"
+        },
+        "constraints": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "minItems": 1,
+          "maxItems": 20
+        },
+        "execution": {
+          "type": "object",
+          "properties": {
+            "repository_id": {
+              "$ref": "#/definitions/RemediationContract/properties/repository_id"
+            },
+            "revision": {
+              "$ref": "#/definitions/RemediationContract/properties/expected_revision"
+            },
+            "task_id": {
+              "$ref": "#/definitions/RemediationContract/properties/repository_id"
+            },
+            "execution_id": {
+              "$ref": "#/definitions/RemediationContract/properties/repository_id"
+            },
+            "attempt_id": {
+              "$ref": "#/definitions/RemediationContract/properties/repository_id"
+            },
+            "workspace_session_id": {
+              "$ref": "#/definitions/RemediationContract/properties/repository_id"
+            },
+            "agent_id": {
+              "$ref": "#/definitions/RemediationContract/properties/repository_id"
+            },
+            "fencing_token": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "parent_execution_id": {
+              "anyOf": [
+                {
+                  "$ref": "#/definitions/RemediationContract/properties/repository_id"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "repository_id",
+            "revision",
+            "task_id",
+            "execution_id",
+            "attempt_id",
+            "workspace_session_id",
+            "agent_id",
+            "fencing_token",
+            "parent_execution_id"
+          ],
+          "additionalProperties": false
+        },
+        "created_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "adc": {
+          "type": "object",
+          "properties": {
+            "protocol": {
+              "type": "string",
+              "const": "gitamesh-architecture-proposal/1"
+            },
+            "target": {
+              "type": "string",
+              "const": "agent-delivery-control"
+            },
+            "authorization_required": {
+              "type": "boolean",
+              "const": true
+            }
+          },
+          "required": [
+            "protocol",
+            "target",
+            "authorization_required"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "schema_version",
+        "contract_id",
+        "repository_id",
+        "finding_id",
+        "input_snapshot",
+        "expected_revision",
+        "paths",
+        "components",
+        "shared_contracts",
+        "acceptance_rule",
+        "constraints",
+        "execution",
+        "created_at",
+        "adc"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$schema": "http://json-schema.org/draft-07/schema#"
+}
