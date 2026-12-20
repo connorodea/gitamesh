@@ -4,6 +4,7 @@ import type {
   ResourceClaim,
   Lease,
   EventEnvelope,
+  Agent,
 } from "@gitamesh/protocol";
 import type { StorageAdapter } from "../../src/storage-adapter.js";
 
@@ -19,6 +20,7 @@ import type { StorageAdapter } from "../../src/storage-adapter.js";
  * guarantee the real adapter provides via a genuine SQL transaction.
  */
 export class MemoryStorageAdapter implements StorageAdapter {
+  private agents = new Map<string, Agent>();
   private tasks = new Map<string, Task>();
   private attempts = new Map<string, TaskAttempt>();
   private claims = new Map<string, ResourceClaim & { released: boolean }>();
@@ -32,6 +34,7 @@ export class MemoryStorageAdapter implements StorageAdapter {
 
   transaction<T>(fn: () => T): T {
     const snapshot = {
+      agents: new Map(this.agents),
       tasks: new Map(this.tasks),
       attempts: new Map(this.attempts),
       claims: new Map(this.claims),
@@ -45,6 +48,7 @@ export class MemoryStorageAdapter implements StorageAdapter {
     try {
       return fn();
     } catch (err) {
+      this.agents = snapshot.agents;
       this.tasks = snapshot.tasks;
       this.attempts = snapshot.attempts;
       this.claims = snapshot.claims;
@@ -58,6 +62,16 @@ export class MemoryStorageAdapter implements StorageAdapter {
     }
   }
 
+  getAgent(agentId: string): Agent | undefined {
+    return this.agents.get(agentId);
+  }
+  saveAgent(agent: Agent): void {
+    this.agents.set(agent.agent_id, agent);
+  }
+  listAgents(): Agent[] {
+    return [...this.agents.values()];
+  }
+
   getTask(taskId: string): Task | undefined {
     return this.tasks.get(taskId);
   }
@@ -66,7 +80,7 @@ export class MemoryStorageAdapter implements StorageAdapter {
   }
   /**
    * NOTE: this in-memory adapter does not (yet) implement the full
-   * `StorageAdapter` interface (no agents/tokens/event-cursor/resource-
+   * `StorageAdapter` interface (no tokens/event-cursor/resource-
    * claim-listing methods) — it only ever needed the subset
    * `CoordinationEngine`'s own unit tests exercise. `listTasks` was added
    * specifically to support `evaluateFanIn` (packages/core/src/fan-in.ts),

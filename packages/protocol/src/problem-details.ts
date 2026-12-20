@@ -55,6 +55,25 @@ export class GitameshError extends Error implements ProblemDetails {
 
 const PROBLEM_BASE = "https://gitamesh.dev/problems";
 
+// Reused from the preserved M7 implementation; no new error dialect.
+export function agentMissingCapabilities(params: {
+  taskId: string;
+  agentId: string;
+  missingCapabilities: string[];
+}): GitameshError {
+  return new GitameshError({
+    type: `${PROBLEM_BASE}/agent-missing-capabilities`,
+    title: "Agent lacks required capabilities",
+    status: 409,
+    detail: `Agent ${params.agentId} lacks required capabilities for task ${params.taskId}: ${params.missingCapabilities.join(", ")}.`,
+    extensions: {
+      task_id: params.taskId,
+      agent_id: params.agentId,
+      missing_capabilities: params.missingCapabilities,
+    },
+  });
+}
+
 export function taskAlreadyClaimed(params: {
   taskId: string;
   existingAttemptId?: string;

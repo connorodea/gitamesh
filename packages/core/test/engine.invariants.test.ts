@@ -462,3 +462,214 @@ describe("failAttempt requeues the task (below retry limit)", () => {
     }
   });
 });
+
+// Synthetic event fixtures test the core rule, not a real launcher's emission.
+// Real API/launcher interoperability is a separate required integration check.
+function refusalBudgetFixture() {
+  const { storage, engine } = setup();
+  let clock = Date.parse("2030-01-01T00:00:00.000Z");
+  storage.now = () => new Date(clock).toISOString();
+  const task = buildTask({ task_id: "refusal-task", repository_id: "refusal-repo" });
+  const dependent = buildTask({
+    task_id: "refusal-dependent",
+    repository_id: task.repository_id,
+    dependencies: [task.task_id],
+  });
+  storage.saveTask(task);
+  storage.saveTask(dependent);
+  const claim = () => engine.claimTask({
+    taskId: task.task_id,
+    agentId: "refusal-router",
+    workspaceSessionId: "refusal-workspace",
+    requiredResources: [{ resourceType: "path", resourceKey: "fixture.ts", mode: "write" }],
+  });
+  type Claim = ReturnType<typeof claim>;
+  type EventInput = Parameters<MemoryStorageAdapter["appendEvent"]>[0];
+  const marker = (held: Claim, overrides: Partial<EventInput> = {}) => {
+    const key = `launch-refused:${held.attempt.attempt_id}:${held.fencingToken}`;
+    return storage.appendEvent({
+      schema_version: 1,
+      event_type: "task.progress",
+      occurred_at: storage.now(),
+      namespace_id: task.repository_id,
+      repository_id: task.repository_id,
+      workflow_id: task.workflow_id,
+      task_id: task.task_id,
+      attempt_id: held.attempt.attempt_id,
+      agent_id: held.attempt.agent_id,
+      workspace_session_id: held.attempt.workspace_session_id,
+      correlation_id: null,
+      causation_id: null,
+      idempotency_key: key,
+      payload: { phase: "blocked", summary: key, evidence: [] },
+      metadata: {},
+      ...overrides,
+    });
+  };
+  const expire = (held: Claim) => {
+    clock = Date.parse(held.attempt.expires_at) + 1;
+    return engine.expireStaleLeases(storage.now());
+  };
+  return { storage, engine, task, dependent, claim, marker, expire };
+}
+
+describe("refused-unstarted claims preserve the actual worker failure budget", () => {
+  it("refused attempts do not spend the three actual failure retries", () => {
+    const f = refusalBudgetFixture();
+    const refused = [];
+    for (let i = 0; i < 3; i += 1) {
+      const held = f.claim();
+      refused.push(held.attempt.attempt_id);
+      f.marker(held);
+      f.expire(held);
+      expect(f.storage.getTask(f.task.task_id)?.status).toBe("queued");
+      expect(f.storage.getTask(f.dependent.task_id)?.status).toBe("pending");
+      expect(f.storage.getActiveResourceClaims(f.task.repository_id)).toHaveLength(0);
+      expect(f.storage.getAttempt(held.attempt.attempt_id)?.attempt_number).toBe(i + 1);
+    }
+    const history = JSON.stringify(f.storage.listAllEvents());
+    f.engine.expireStaleLeases(f.storage.now());
+    expect(JSON.stringify(f.storage.listAllEvents())).toBe(history);
+    for (let i = 0; i < 3; i += 1) {
+      const held = f.claim();
+      expect(held.attempt.attempt_number).toBe(i + 4);
+      const result = f.engine.failAttempt({
+        attemptId: held.attempt.attempt_id,
+        fencingToken: held.fencingToken,
+        error: "actual worker failure",
+      });
+      expect(result.task.status).toBe(i < 2 ? "queued" : "failed");
+    }
+    expect(f.storage.getTask(f.dependent.task_id)?.status).toBe("dead_letter");
+    expect(refused.map(id => f.storage.getAttempt(id)?.status)).toEqual(["expired", "expired", "expired"]);
+  });
+
+  it("the third unclassified expiry fails and dead-letters dependents", () => {
+    const f = refusalBudgetFixture();
+    for (let i = 0; i < 3; i += 1) {
+      const held = f.claim();
+      f.expire(held);
+      expect(f.storage.getTask(f.task.task_id)?.status).toBe(i < 2 ? "queued" : "failed");
+    }
+    expect(f.storage.getTask(f.dependent.task_id)?.status).toBe("dead_letter");
+  });
+
+  it("a started marker defeats a refusal even when refusal is recorded last", () => {
+    const f = refusalBudgetFixture();
+    for (let i = 0; i < 3; i += 1) {
+      const held = f.claim();
+      const key = `launch-started:${held.attempt.attempt_id}:${held.fencingToken}`;
+      f.marker(held, {
+        idempotency_key: key,
+        payload: { phase: "working", summary: key, evidence: [] },
+      });
+      f.marker(held);
+      f.expire(held);
+    }
+    expect(f.storage.getTask(f.task.task_id)?.status).toBe("failed");
+    expect(f.storage.getTask(f.dependent.task_id)?.status).toBe("dead_letter");
+  });
+
+  it.each([
+    ["agent", { agent_id: "foreign-agent" }],
+    ["workspace", { workspace_session_id: "foreign-workspace" }],
+    ["repository", { repository_id: "foreign-repository" }],
+    ["namespace", { namespace_id: "foreign-namespace" }],
+    ["task", { task_id: "foreign-task" }],
+    ["attempt", { attempt_id: "foreign-attempt" }],
+    ["key", { idempotency_key: "launch-refused:wrong:0" }],
+    ["phase", { payload: { phase: "working", summary: "not a refusal" } }],
+    ["timestamp", { occurred_at: "not-a-date" }],
+    ["late", { occurred_at: "2099-01-01T00:00:00.000Z" }],
+  ] as const)("a wrong %s never exempts an expired worker", (_name, override) => {
+    const f = refusalBudgetFixture();
+    for (let i = 0; i < 3; i += 1) {
+      const held = f.claim();
+      f.marker(held, override);
+      f.expire(held);
+    }
+    expect(f.storage.getTask(f.task.task_id)?.status).toBe("failed");
+  });
+
+  it("an explicit failure is never exempted by a refusal marker", () => {
+    const f = refusalBudgetFixture();
+    for (let i = 0; i < 3; i += 1) {
+      const held = f.claim();
+      f.marker(held);
+      const result = f.engine.failAttempt({
+        attemptId: held.attempt.attempt_id,
+        fencingToken: held.fencingToken,
+        error: "explicit worker failure",
+      });
+      expect(result.task.status).toBe(i < 2 ? "queued" : "failed");
+    }
+  });
+
+  it("multiple canonical events with the same refusal key are ambiguous", () => {
+    const f = refusalBudgetFixture();
+    for (let i = 0; i < 3; i += 1) {
+      const held = f.claim();
+      f.marker(held);
+      f.marker(held);
+      f.expire(held);
+    }
+    expect(f.storage.getTask(f.task.task_id)?.status).toBe("failed");
+  });
+});
+
+describe("registered-agent capability admission", () => {
+  it("registered agent without required capabilities cannot claim or acquire resources", () => {
+    const { storage, engine } = setup();
+    const task = buildTask({ required_capabilities: ["delivery-kind:repair"] });
+    storage.saveTask(task);
+    storage.saveAgent({
+      agent_id: "incapable",
+      namespace_id: task.repository_id,
+      display_name: "Synthetic incapable agent",
+      runtime: "custom",
+      version: "fixture",
+      capabilities: [],
+      status: "registered",
+      last_heartbeat_at: null,
+      metadata: {},
+    });
+    expect(() => engine.claimTask({
+      taskId: task.task_id,
+      agentId: "incapable",
+      workspaceSessionId: "fixture",
+      requiredResources: [{ resourceType: "path", resourceKey: "fixture.ts", mode: "write" }],
+    })).toThrow(GitameshError);
+    expect(storage.getTask(task.task_id)?.status).toBe("pending");
+    expect(storage.getActiveAttemptsForTask(task.task_id)).toHaveLength(0);
+    expect(storage.getActiveResourceClaims(task.repository_id)).toHaveLength(0);
+  });
+
+  it("registered eligible agents retain ordinary claim and replay behavior", () => {
+    const { storage, engine } = setup();
+    const task = buildTask({ required_capabilities: ["delivery-kind:repair"] });
+    storage.saveTask(task);
+    storage.saveAgent({
+      agent_id: "eligible",
+      namespace_id: task.repository_id,
+      display_name: "Synthetic eligible agent",
+      runtime: "custom",
+      version: "fixture",
+      capabilities: ["delivery-kind:repair"],
+      status: "registered",
+      last_heartbeat_at: null,
+      metadata: {},
+    });
+    const request = {
+      taskId: task.task_id,
+      agentId: "eligible",
+      workspaceSessionId: "fixture",
+      requiredResources: [],
+      idempotencyKey: "eligible-claim",
+    };
+    const first = engine.claimTask(request);
+    const second = engine.claimTask(request);
+    expect(second.replayed).toBe(true);
+    expect(second.attempt.attempt_id).toBe(first.attempt.attempt_id);
+    expect(storage.getActiveAttemptsForTask(task.task_id)).toHaveLength(1);
+  });
+});

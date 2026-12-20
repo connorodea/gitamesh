@@ -5,6 +5,7 @@ import type {
   Lease,
   ResourceType,
   ResourceMode,
+  EventEnvelope,
 } from "@gitamesh/protocol";
 import {
   taskAlreadyClaimed,
@@ -15,6 +16,7 @@ import {
   staleAttemptToken,
   invalidStateTransition,
   taskDependenciesIncomplete,
+  agentMissingCapabilities,
 } from "@gitamesh/protocol";
 import type { StorageAdapter } from "./storage-adapter.js";
 import { canTransitionTask, canTransitionAttempt } from "./state-machines.js";
@@ -74,7 +76,7 @@ export interface FailAttemptParams {
   attemptId: string;
   fencingToken: number;
   error: string;
-  /** Maximum attempts before the task is escalated to `failed` instead of requeued. Default 3. */
+  /** Maximum worker failures, excluding proven unstarted refusals. Default 3. */
   maxAttempts?: number;
 }
 
@@ -87,6 +89,7 @@ export interface FailAttemptResult {
 export interface ExpireStaleLeasesResult {
   expiredAttemptIds: string[];
   requeuedTaskIds: string[];
+  failedTaskIds: string[];
 }
 
 export interface CancelTaskParams {
@@ -165,6 +168,21 @@ export class CoordinationEngine {
           joinPolicy: task.join_policy,
           waitingOn: deps.waitingOn,
         });
+      }
+
+      // Preserve M7 capability admission without importing its unmerged
+      // device/federation interfaces. Unknown-agent compatibility is unchanged.
+      const agent = this.storage.getAgent(params.agentId);
+      if (agent && task.required_capabilities.length > 0) {
+        const capabilities = new Set(agent.capabilities);
+        const missing = task.required_capabilities.filter(cap => !capabilities.has(cap));
+        if (missing.length > 0) {
+          throw agentMissingCapabilities({
+            taskId: task.task_id,
+            agentId: agent.agent_id,
+            missingCapabilities: missing,
+          });
+        }
       }
 
       // Canonicalize + validate every required resource key up front. Any
@@ -556,13 +574,13 @@ export class CoordinationEngine {
         throw taskNotFound(attempt.task_id);
       }
 
-      // TODO(retry-policy): this is a minimal, non-configurable-per-task
-      // retry policy (fixed max attempt count). A real retry policy
-      // (backoff, per-task overrides, failure-classification-aware
-      // retry) is out of scope for this milestone.
+      // Keep the existing failure ceiling. Only proven unstarted lease
+      // refusals are excluded; explicit worker failures always count.
       const maxAttempts = params.maxAttempts ?? 3;
+      const refusals = this.refusedUnstartedExpiries(task, attempt.attempt_number);
+      const workerFailures = attempt.attempt_number - refusals.size;
       const targetTaskState =
-        attempt.attempt_number >= maxAttempts ? "failed" : "queued";
+        workerFailures >= maxAttempts ? "failed" : "queued";
       const updatedTask = this.assertTaskTransition(task, targetTaskState);
       const finalTask: Task = { ...updatedTask, updated_at: now };
       this.storage.saveTask(finalTask);
@@ -730,13 +748,21 @@ export class CoordinationEngine {
   }
 
   // -------------------------------------------------------------------------
-  expireStaleLeases(now?: string): ExpireStaleLeasesResult {
+  expireStaleLeases(
+    now?: string,
+    opts?: { maxAttempts?: number },
+  ): ExpireStaleLeasesResult {
     return this.storage.transaction(() => {
       const nowIso = now ?? this.storage.now();
+      const maxAttempts = opts?.maxAttempts ?? 3;
       const expired = this.storage.listExpiredAttempts(nowIso);
 
       const expiredAttemptIds: string[] = [];
       const requeuedTaskIds: string[] = [];
+      const failedTaskIds: string[] = [];
+      // Progress cannot change within this atomic sweep. Read each repository
+      // once rather than re-fetching its history for every expired claim.
+      const histories = new Map<string, EventEnvelope[]>();
 
       for (const attempt of expired) {
         const updatedAttempt = this.assertAttemptTransition(
@@ -764,10 +790,26 @@ export class CoordinationEngine {
 
         const task = this.storage.getTask(attempt.task_id);
         if (!task) continue;
-        if (canTransitionTask(task.status, "queued")) {
-          const updatedTask = this.assertTaskTransition(task, "queued");
+        let history = histories.get(task.repository_id);
+        if (!history) {
+          history = this.storage.listEventsForRepository(task.repository_id);
+          histories.set(task.repository_id, history);
+        }
+        const refusals = this.refusedUnstartedExpiries(task, attempt.attempt_number, history);
+        const refused = refusals.has(attempt.attempt_id);
+        const workerFailures = attempt.attempt_number - refusals.size;
+        const target = refused || workerFailures < maxAttempts ? "queued" : "failed";
+        let escalated = false;
+        if (canTransitionTask(task.status, target)) {
+          const updatedTask = this.assertTaskTransition(task, target);
           this.storage.saveTask({ ...updatedTask, updated_at: nowIso });
-          requeuedTaskIds.push(task.task_id);
+          if (target === "failed") {
+            failedTaskIds.push(task.task_id);
+            escalated = true;
+            evaluateFanIn(this.storage, task.task_id, nowIso);
+          } else {
+            requeuedTaskIds.push(task.task_id);
+          }
         }
 
         this.storage.appendEvent({
@@ -784,18 +826,70 @@ export class CoordinationEngine {
           correlation_id: null,
           causation_id: null,
           idempotency_key: null,
-          payload: {},
+          payload: escalated
+            ? { escalated_to_failed: true, attempt_number: attempt.attempt_number, worker_failure_count: workerFailures }
+            : refused ? { refused_before_start: true, worker_failure_count: workerFailures } : {},
           metadata: {},
         });
       }
 
-      return { expiredAttemptIds, requeuedTaskIds };
+      return { expiredAttemptIds, requeuedTaskIds, failedTaskIds };
     });
   }
 
   // -------------------------------------------------------------------------
   // Internal helpers
   // -------------------------------------------------------------------------
+
+  /**
+   * Only an explicit, fenced pre-start refusal exempts a lease expiry.
+   * Notes, absence of progress, malformed evidence and any other progress
+   * are not proof that no worker started. History and attempt numbers stay
+   * immutable; this set is a derived view inside the existing transaction.
+   */
+  private refusedUnstartedExpiries(
+    task: Task,
+    throughAttempt: number,
+    history = this.storage.listEventsForRepository(task.repository_id),
+  ): Set<string> {
+    const progress = new Map<string, EventEnvelope[]>();
+    for (const event of history) {
+      if (event.event_type !== "task.progress" || event.task_id !== task.task_id || !event.attempt_id) continue;
+      const records = progress.get(event.attempt_id) ?? [];
+      records.push(event);
+      progress.set(event.attempt_id, records);
+    }
+    const refused = new Set<string>();
+    for (const [attemptId, records] of progress) {
+      const held = this.storage.getAttempt(attemptId);
+      if (!held || held.task_id !== task.task_id ||
+          held.status !== "expired" || held.error !== "lease expired" ||
+          !Number.isInteger(held.attempt_number) || held.attempt_number < 1 ||
+          held.attempt_number > throughAttempt ||
+          !Number.isSafeInteger(held.fencing_token) || !held.fencing_token) continue;
+      // The fenced API's idempotency ledger emits exactly one event. A second
+      // event, including a started marker, makes the alleged refusal ambiguous.
+      if (records.length !== 1) continue;
+      const record = records[0]!;
+      const key = `launch-refused:${held.attempt_id}:${held.fencing_token}`;
+      const payload = record.payload;
+      if (!payload || typeof payload !== "object" || Array.isArray(payload) ||
+          record.repository_id !== task.repository_id ||
+          record.namespace_id !== this.namespaceOf(task) ||
+          record.workflow_id !== task.workflow_id ||
+          record.agent_id !== held.agent_id ||
+          record.workspace_session_id !== held.workspace_session_id ||
+          record.idempotency_key !== key ||
+          payload.phase !== "blocked" || payload.summary !== key) continue;
+      const times = [record.occurred_at, held.started_at, held.expires_at, held.completed_at]
+        .map(value => typeof value === "string" ? Date.parse(value) : NaN);
+      if (!times.every(Number.isFinite)) continue;
+      const [occurred, started, expires, completed] = times as [number, number, number, number];
+      if (occurred < started || occurred > expires || occurred > completed || completed < expires) continue;
+      refused.add(attemptId);
+    }
+    return refused;
+  }
 
   private assertFencingTokenCurrent(
     attempt: TaskAttempt,
