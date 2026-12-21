@@ -690,7 +690,10 @@ export function registerTaskRoutes(
 
   app.post(
     "/v1/tasks/:taskId/progress",
-    { preHandler: requireScope(storage, "task:claim", { rateLimiter }) },
+    {
+      config: { autoTenantNamespace: false },
+      preHandler: requireScope(storage, "task:claim", { rateLimiter }),
+    },
     async (request, reply) => {
       const { taskId } = request.params as { taskId: string };
       const parsed = ProgressBody.safeParse(request.body);

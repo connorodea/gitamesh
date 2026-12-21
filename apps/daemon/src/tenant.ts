@@ -4,6 +4,13 @@ import type { StorageAdapter } from "@gitamesh/core";
 
 const PROBLEM_BASE = "https://gitamesh.dev/problems";
 
+declare module "fastify" {
+  interface FastifyContextConfig {
+    /** Controls only filling an omitted namespace_id; explicit tenant checks still run. */
+    autoTenantNamespace?: boolean;
+  }
+}
+
 export function tenantForbidden(detail: string, requestedNamespace?: string | null): GitameshError {
   return new GitameshError({
     type: `${PROBLEM_BASE}/namespace-isolation-violation`,
@@ -175,6 +182,7 @@ export function enforceTenantRequestGuard(
       if (err) return err;
     } else if (
       request.method === "POST" &&
+      request.routeOptions.config.autoTenantNamespace !== false &&
       b.namespace_id === undefined &&
       !nsSet.has("default") &&
       allowed.length === 1
