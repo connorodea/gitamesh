@@ -363,3 +363,157 @@ describe("offline snapshot recovery", () => {
     finally { storage.close(); }
   });
 });
+
+describe("typed aliases and fencing recovery review regressions", () => {
+  it("keeps a task alias separate from an agent with the same raw identity", async () => {
+    const f = fixture();
+    for (const path of [f.source, f.target]) add(path, "agents", { agent_id: "shared", display_name: "Same synthetic agent" });
+    add(f.source, "tasks", { task_id: "shared", title: "Source", status: "completed" });
+    add(f.target, "tasks", { task_id: "shared", title: "Target", status: "completed" });
+    add(f.source, "task_attempts", { attempt_id: "attempt_shared", task_id: "shared", agent_id: "shared", status: "completed" });
+    add(f.source, "events", { event_id: "event_shared", task_id: "shared", agent_id: "shared", payload: '{"task_id":"shared","agent_id":"shared","task":{"id":"shared","description":"shared"},"agent":{"id":"shared"}}' });
+    f.options.decisions = [conflictDecision(f.options, "tasks", "recovered_task_shared")];
+    await f.stage();
+    expect(rows(f.candidate, "agents").map(r => r.agent_id)).toEqual(["agent", "shared"]);
+    const attempt = rows(f.candidate, "task_attempts")[0]!;
+    expect(attempt.task_id).toBe("recovered_task_shared"); expect(attempt.agent_id).toBe("shared");
+    expect(JSON.parse(String(rows(f.candidate, "events")[0]!.payload))).toEqual({ task_id: "recovered_task_shared", agent_id: "shared", task: { id: "recovered_task_shared", description: "shared" }, agent: { id: "shared" } });
+  });
+
+  it("supports independent typed aliases with the same original spelling", async () => {
+    const f = fixture();
+    add(f.source, "agents", { agent_id: "shared", display_name: "Source agent" });
+    add(f.target, "agents", { agent_id: "shared", display_name: "Target agent" });
+    add(f.source, "tasks", { task_id: "shared", title: "Source", status: "completed" });
+    add(f.target, "tasks", { task_id: "shared", title: "Target", status: "completed" });
+    add(f.source, "events", { event_id: "event_shared", task_id: "shared", agent_id: "shared", payload: '{"task_id":"shared","agent_id":"shared","tasks":{"shared":{"title":"shared"}}}' });
+    f.options.decisions = [conflictDecision(f.options, "tasks", "recovered_task_shared"), conflictDecision(f.options, "agents", "recovered_agent_shared")];
+    await f.stage();
+    const event = rows(f.candidate, "events")[0]!;
+    expect(event.task_id).toBe("recovered_task_shared"); expect(event.agent_id).toBe("recovered_agent_shared");
+    expect(JSON.parse(String(event.payload))).toEqual({ task_id: "recovered_task_shared", agent_id: "recovered_agent_shared", tasks: { recovered_task_shared: { title: "shared" } } });
+  });
+
+  it("does not rename a foreign-type orphan when a task is aliased", async () => {
+    const f = fixture(); add(f.source, "tasks", { task_id: "shared", title: "Source", status: "completed" }); add(f.target, "tasks", { task_id: "shared", title: "Target", status: "completed" });
+    add(f.source, "events", { event_id: "event_orphan", task_id: "shared", agent_id: "shared", payload: '{"agent_id":"shared"}' });
+    f.options.decisions = [conflictDecision(f.options, "tasks", "recovered_task_shared")];
+    await f.stage(); const event = rows(f.candidate, "events")[0]!;
+    expect(event.agent_id).toBe("shared"); expect(JSON.parse(String(event.payload))).toEqual({ agent_id: "shared" });
+  });
+
+  it("refuses an untyped JSON identity rather than guessing its entity", () => {
+    const f = fixture(); add(f.source, "tasks", { task_id: "shared", title: "Source", status: "completed" }); add(f.target, "tasks", { task_id: "shared", title: "Target", status: "completed" });
+    add(f.source, "events", { event_id: "event_untyped", payload: '{"id":"shared"}' });
+    f.options.decisions = [conflictDecision(f.options, "tasks", "recovered_task_shared")];
+    expect(() => inspectRecovery(f.options)).toThrow("Ambiguous JSON identity"); expect(existsSync(f.candidate)).toBe(false);
+  });
+
+  it("keeps the next real claim above a higher lease fencing witness", async () => {
+    const f = fixture(); add(f.source, "tasks", { task_id: "task_old", status: "completed" });
+    add(f.source, "task_attempts", { attempt_id: "attempt_old", task_id: "task_old", agent_id: "agent", status: "completed", lease_id: "lease_old", fencing_token: 5n });
+    add(f.source, "leases", { lease_id: "lease_old", attempt_id: "attempt_old", owner_agent_id: "agent", fencing_token: 90n, status: "released" });
+    const before = rows(f.source, "leases"); await f.stage();
+    expect(rows(f.candidate, "leases")).toEqual(before);
+    const storage = createFileSqliteStorage(f.candidate);
+    try {
+      storage.saveTask({ ...storage.getTask("task_old")!, task_id: "task_new", status: "queued", required_capabilities: ["coordination"] });
+      expect(new CoordinationEngine(storage).claimTask({ taskId: "task_new", agentId: "agent", workspaceSessionId: "synthetic", requiredResources: [] }).fencingToken).toBeGreaterThan(90);
+    } finally { storage.close(); }
+  });
+
+  it("uses a claim's repository to preserve an orphan attempt and lease fence", async () => {
+    const f = fixture();
+    add(f.source, "task_attempts", { attempt_id: "attempt_orphan", task_id: "missing_task", status: "completed", fencing_token: 90n, lease_id: "lease_orphan" });
+    add(f.source, "leases", { lease_id: "lease_orphan", attempt_id: "attempt_orphan", fencing_token: 100n, status: "released" });
+    add(f.source, "resource_claims", { resource_claim_id: "claim_orphan", attempt_id: "attempt_orphan", task_id: "missing_task", lease_id: "lease_orphan", repository_id: "repo", fencing_token: 5n, released: 1n });
+    await f.stage();
+    expect(rows(f.candidate, "fencing_counters").find(r => r.repository_id === "repo")!.next_token).toBe(100n);
+    expect(rows(f.candidate, "task_attempts")).toEqual(rows(f.source, "task_attempts"));
+  });
+
+  it.each(["task_attempts", "leases"])("refuses an unattributed nonzero %s fencing witness", table => {
+    const f = fixture();
+    add(f.source, table, table === "leases" ? { lease_id: "lease_orphan", attempt_id: "missing_attempt", fencing_token: 90n } : { attempt_id: "attempt_orphan", task_id: "missing_task", fencing_token: 90n });
+    expect(inspectRecovery(f.options).issues.map(x => x.code)).toContain("unattributed-fence");
+    expect(existsSync(f.candidate)).toBe(false);
+  });
+
+  it("refuses conflicting repository witnesses instead of choosing a fence scope", () => {
+    const f = fixture(); add(f.source, "tasks", { task_id: "task_old", status: "completed" });
+    add(f.source, "task_attempts", { attempt_id: "attempt_old", task_id: "task_old", status: "completed", fencing_token: 5n });
+    add(f.source, "resource_claims", { resource_claim_id: "claim_old", attempt_id: "attempt_old", task_id: "task_old", repository_id: "other_repo", fencing_token: 5n });
+    expect(inspectRecovery(f.options).issues.map(x => x.code)).toContain("ambiguous-fence-scope");
+  });
+});
+
+describe("recovery retention and typed lookup boundaries", () => {
+  it("does not treat inherited object properties as registered identity types", () => {
+    const f = fixture(); add(f.source, "tasks", { task_id: "shared", title: "Source", status: "completed" }); add(f.target, "tasks", { task_id: "shared", title: "Target", status: "completed" });
+    add(f.source, "events", { event_id: "event_untyped", payload: '{"constructor":{"id":"shared"}}' });
+    f.options.decisions = [conflictDecision(f.options, "tasks", "recovered_task_shared")];
+    expect(() => inspectRecovery(f.options)).toThrow("Ambiguous JSON identity");
+  });
+
+  it("preserves a target graph and resets only its checkpoint cursor for required rebuild", async () => {
+    const f = fixture();
+    for (const path of [f.source, f.target]) sql(path, db => db.exec("CREATE TABLE graph_nodes (node_id TEXT PRIMARY KEY, properties TEXT NOT NULL); CREATE TABLE graph_checkpoints (projector_id TEXT PRIMARY KEY, projection_version INTEGER NOT NULL, last_applied_cursor INTEGER NOT NULL, updated_at TEXT NOT NULL)"));
+    add(f.target, "graph_nodes", { node_id: "target_node", properties: '{"retained":true}' });
+    add(f.target, "graph_checkpoints", { projector_id: "target_projector", projection_version: 7n, last_applied_cursor: 222n });
+    const before = rows(f.target, "graph_checkpoints")[0]!;
+    const result = await f.stage();
+    expect(result.requiresProjectionRebuild).toBe(true); expect(result.activationReady).toBe(false);
+    expect(rows(f.candidate, "graph_nodes")).toEqual(rows(f.target, "graph_nodes"));
+    expect(rows(f.candidate, "graph_checkpoints")).toEqual([{ ...before, last_applied_cursor: 0n }]);
+  });
+
+  it("keeps a failed target copy private and explicitly ineligible", async () => {
+    const f = fixture(); add(f.source, "tokens", { token_id: "source_token", token_hash: "synthetic_collision" }); add(f.target, "tokens", { token_id: "target_token", token_hash: "synthetic_collision" });
+    const inputs = [digest(f.source), digest(f.target)];
+    await expect(f.stage()).rejects.toThrow();
+    expect(statSync(f.candidate).mode & 0o777).toBe(0o600);
+    expect(statSync(f.candidate + ".recovery-manifest.json").mode & 0o777).toBe(0o600);
+    expect(rows(f.candidate, "tokens")).toEqual(rows(f.target, "tokens"));
+    expect(JSON.parse(readFileSync(f.candidate + ".recovery-manifest.json", "utf8"))).toMatchObject({ status: "STAGING_NOT_READY", activationReady: false });
+    expect([digest(f.source), digest(f.target)]).toEqual(inputs);
+  });
+
+  it("rejects a snapshot changed while its staged backup is in progress", async () => {
+    const f = fixture(); const operation = f.stage();
+    add(f.source, "tasks", { task_id: "task_later", status: "completed" });
+    await expect(operation).rejects.toThrow("Input snapshot changed during staging");
+    expect(JSON.parse(readFileSync(f.candidate + ".recovery-manifest.json", "utf8"))).toMatchObject({ status: "STAGING_NOT_READY", activationReady: false });
+  });
+});
+
+describe("fence attribution identity links", () => {
+  it("attributes an orphan lease through a matching retained claim without making an attempt", async () => {
+    const f = fixture(); add(f.source, "leases", { lease_id: "lease_only", attempt_id: "missing_attempt", fencing_token: 120n });
+    add(f.source, "resource_claims", { resource_claim_id: "claim_only", lease_id: "lease_only", attempt_id: "missing_attempt", task_id: "missing_task", fencing_token: 3n });
+    await f.stage(); expect(rows(f.candidate, "task_attempts")).toHaveLength(0);
+    expect(rows(f.candidate, "fencing_counters").find(r => r.repository_id === "repo")!.next_token).toBe(120n);
+  });
+
+  it("refuses borrowing a repository through a claim with a different lease attempt", () => {
+    const f = fixture(); add(f.source, "leases", { lease_id: "lease_only", attempt_id: "missing_attempt_a", fencing_token: 120n });
+    add(f.source, "resource_claims", { resource_claim_id: "claim_wrong_attempt", lease_id: "lease_only", attempt_id: "missing_attempt_b", task_id: "missing_task", fencing_token: 3n });
+    expect(inspectRecovery(f.options).issues.map(x => x.code)).toContain("inconsistent-fence-link");
+  });
+
+  it("refuses borrowing a repository through an attempt whose lease names another attempt", () => {
+    const f = fixture(); add(f.source, "tasks", { task_id: "task_old", status: "completed" });
+    add(f.source, "task_attempts", { attempt_id: "attempt_old", task_id: "task_old", status: "completed", lease_id: "lease_wrong", fencing_token: 3n });
+    add(f.source, "leases", { lease_id: "lease_wrong", attempt_id: "missing_other_attempt", fencing_token: 120n });
+    expect(inspectRecovery(f.options).issues.map(x => x.code)).toContain("inconsistent-fence-link");
+  });
+});
+
+describe("plaintext attempt error history", () => {
+  it.each(["lease-expired", '{"task_id":"shared","description":"historical error text"}'])("preserves the exact error string %s while normalizing typed references", async error => {
+    const f = fixture(); add(f.source, "tasks", { task_id: "shared", title: "Source", status: "completed" }); add(f.target, "tasks", { task_id: "shared", title: "Target", status: "completed" });
+    add(f.source, "task_attempts", { attempt_id: "attempt_historical", task_id: "shared", status: "expired", error });
+    f.options.decisions = [conflictDecision(f.options, "tasks", "recovered_task_shared")];
+    await f.stage(); const attempt = rows(f.candidate, "task_attempts")[0]!;
+    expect(attempt.task_id).toBe("recovered_task_shared"); expect(attempt.error).toBe(error);
+  });
+});

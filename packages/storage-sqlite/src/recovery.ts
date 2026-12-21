@@ -77,7 +77,8 @@ const same = (a: Row, b: Row) => recoveryRowSha256(a) === recoveryRowSha256(b);
 const rowIdentity = (table: string, key: string) => stable([table, key]);
 // Match SqliteStorageAdapter.appendEvent exactly: global streams belong to namespaces.
 const eventScope = (row: Row) => String(row.repository_id ?? `ns:${row.namespace_id}`);
-const jsonColumns = new Set(["metadata", "payload", "properties", "dependencies", "changes", "result_json", "error"]);
+// Attempt error is protocol TEXT, even if its bytes happen to resemble JSON.
+const jsonColumns = new Set(["metadata", "payload", "properties", "dependencies", "changes", "result_json"]);
 const coordinatorTables = new Set([
   "repositories", "worktrees", "agents", "workspace_sessions", "workflows", "tasks", "task_attempts",
   "resource_claims", "leases", "events", "event_sequences", "fencing_counters", "idempotency_keys",
@@ -90,26 +91,53 @@ const aliasableTables = new Set(["tasks", "events", "task_revisions", "tokens", 
 const identifier = (k: string) => /(?:_id|_ids|Id|Ids)$/.test(k)
   || ["id", "dependencies", "from", "to", "changed_by", "source_ref"].includes(k);
 
-function rewrittenJson(v: unknown, field: string, aliases: Map<string, string>, inherited = false): unknown {
-  const identityContext = inherited || identifier(field);
-  if (typeof v === "string") return identityContext ? aliases.get(v) ?? v : v;
-  if (Array.isArray(v)) return v.map(x => rewrittenJson(x, field, aliases, identityContext));
+type Aliases = Map<string, Map<string, string>>;
+const normalizedField = (field: string) => field.replace(/[A-Z]/g, c => "_" + c.toLowerCase());
+const ownReference = (types: Record<string, string>, key: string) => Object.hasOwn(types, key) ? types[key] : undefined;
+const contextualFields = new Set(["id", "old", "new", "value", "before", "after"]);
+const aliasedId = (aliases: Aliases, table: string | undefined, id: string) => table ? aliases.get(table)?.get(id) ?? id : id;
+const hasAliasId = (aliases: Aliases, id: string) => [...aliases.values()].some(ids => ids.has(id));
+function referenceType(field: string, inherited?: string): string | undefined {
+  const normalized = normalizedField(field);
+  return ownReference(jsonReferenceTables, normalized) ?? (contextualFields.has(normalized) ? inherited : undefined);
+}
+function rewrittenJson(v: unknown, field: string, aliases: Aliases, inherited?: string,
+  collect?: (reference: { table: string; id: string }) => void): unknown {
+  const normalized = normalizedField(field), reference = referenceType(field, inherited);
+  if (typeof v === "string") {
+    if (v === "all" && ["to", "to_agent_id"].includes(normalized)) return v;
+    if (reference) { collect?.({ table: reference, id: v }); return aliasedId(aliases, reference, v); }
+    if (identifier(field) && hasAliasId(aliases, v)) throw new Error("Ambiguous JSON identity; an entity type is required");
+    return v;
+  }
+  if (Array.isArray(v)) return v.map(x => rewrittenJson(x, field, aliases, inherited, collect));
   if (v && typeof v === "object") {
+    const dictionary = ownReference(dictionaryReferences, normalized);
+    const context = reference ?? ownReference(objectReferences, normalized);
     const out: Record<string, unknown> = Object.create(null);
     for (const [key, value] of Object.entries(v)) {
-      const next = aliases.get(key) ?? key;
+      if (dictionary) collect?.({ table: dictionary, id: key });
+      // Field labels are never identity values. Only explicitly typed dictionaries rename keys.
+      if (!dictionary && !referenceType(key, context) && !ownReference(objectReferences, normalizedField(key)) && hasAliasId(aliases, key)) {
+        throw new Error("Ambiguous JSON identity key; a typed dictionary is required");
+      }
+      const next = dictionary ? aliasedId(aliases, dictionary, key) : key;
       if (Object.hasOwn(out, next)) throw new Error("Alias would overwrite a JSON identity key");
-      out[next] = rewrittenJson(value, key, aliases, identityContext);
+      out[next] = rewrittenJson(value, dictionary ? "id" : key, aliases, dictionary ?? context, collect);
     }
     return out;
   }
   return v;
 }
-function rewrite(r: Row, aliases: Map<string, string>): Row {
+function rewrite(r: Row, aliases: Aliases, table: Table): Row {
   return Object.fromEntries(Object.entries(r).map(([k, v]) => {
     if (typeof v !== "string") return [k, v];
-    if (identifier(k) && !jsonColumns.has(k)) return [k, aliases.get(v) ?? v];
-    if (!jsonColumns.has(k)) return [k, v];
+    if (!jsonColumns.has(k)) {
+      const reference = table.keys.includes(k) ? table.name : ownReference(references[table.name] ?? {}, k) ?? referenceType(k);
+      if (reference) return [k, aliasedId(aliases, reference, v)];
+      if (identifier(k) && hasAliasId(aliases, v)) throw new Error("Ambiguous scalar identity; an entity type is required");
+      return [k, v];
+    }
     let parsed: unknown;
     try { parsed = JSON.parse(v); } catch { throw new Error(`Invalid structured JSON in ${k}`); }
     const changed = rewrittenJson(parsed, k, aliases);
@@ -183,25 +211,21 @@ const references: Record<string, Record<string, string>> = {
 };
 
 const jsonReferenceTables: Record<string, string> = Object.assign({}, ...Object.values(references), {
-  event_id: "events", dependencies: "tasks", from: "agents", to: "agents",
+  event_id: "events", revision_id: "task_revisions", token_id: "tokens", dependencies: "tasks", from: "agents", to: "agents",
 });
 const objectReferences: Record<string, string> = {
   task: "tasks", attempt: "task_attempts", lease: "leases", agent: "agents", workflow: "workflows",
   repository: "repositories", event: "events", message: "messages", worktree: "worktrees",
-  workspace_session: "workspace_sessions",
+  workspace_session: "workspace_sessions", revision: "task_revisions", token: "tokens",
 };
-function structuredReferences(value: unknown, field: string, inherited?: string): Array<{ table: string; id: string }> {
-  const normalized = field.replace(/[A-Z]/g, s => "_" + s.toLowerCase());
-  const reference = jsonReferenceTables[normalized] ?? (["id", "old", "new", "value", "before", "after"].includes(normalized) ? inherited : undefined);
-  if (typeof value === "string") {
-    if (value === "all" && ["to", "to_agent_id"].includes(normalized)) return [];
-    return reference ? [{ table: reference, id: value }] : [];
-  }
-  if (Array.isArray(value)) return value.flatMap(v => structuredReferences(v, field, reference));
-  if (value && typeof value === "object") {
-    return Object.entries(value).flatMap(([key, v]) => structuredReferences(v, key, reference ?? objectReferences[normalized]));
-  }
-  return [];
+const dictionaryReferences: Record<string, string> = {
+  tasks: "tasks", agents: "agents", events: "events", workflows: "workflows", tokens: "tokens",
+  task_revisions: "task_revisions", repositories: "repositories",
+};
+function structuredReferences(value: unknown, field: string): Array<{ table: string; id: string }> {
+  const found: Array<{ table: string; id: string }> = [];
+  rewrittenJson(value, field, new Map(), undefined, reference => found.push(reference));
+  return found;
 }
 
 interface Prepared { plan: RecoveryPlan; source: Snapshot; target: Snapshot; incoming: Map<string, Row[]>; counters: Map<string, Row[]>; eventCursorsById: Map<string, number> }
@@ -225,7 +249,7 @@ function prepare(options: RecoveryOptions): Prepared {
       issue("target-active-attempts", "task_attempts", "", "This bounded recovery requires a target with no potentially active attempts");
     }
     const decisions = new Map<string, RecoveryDecision>();
-    const aliases = new Map<string, string>();
+    const aliases: Aliases = new Map();
     const retained = new Set<string>();
     for (const decision of plan.decisions) {
       if (!["alias-source", "retain-target"].includes(decision.action)) {
@@ -254,7 +278,7 @@ function prepare(options: RecoveryOptions): Prepared {
         const id = String(row[table!.keys[0]!]);
         if (["all", "default", "__global__"].includes(id)) { issue("invalid-alias", decision.table, decision.key, "Reserved routing identities cannot be relabelled"); continue; }
         if (decision.newId === id || [...source.tables.values(), ...target.tables.values()].some(t => t.rows.some(r => t.keys.some(k => r[k] === decision.newId)))
-          || [...aliases.values()].includes(decision.newId) || aliases.has(id)) {
+          || [...aliases.values()].some(ids => [...ids.values()].includes(decision.newId!)) || aliases.get(decision.table)?.has(id)) {
           issue("alias-collision", decision.table, decision.key, "Alias must be a new globally distinct identity"); continue;
         }
         if (decision.table === "tasks") {
@@ -267,7 +291,8 @@ function prepare(options: RecoveryOptions): Prepared {
         if (["id_counters", "fencing_counters", "event_sequences", "schema_migrations", "repositories", "graph_checkpoints"].includes(decision.table)) {
           issue("unsupported-alias", decision.table, decision.key, "Counter, repository and projection identities are not remappable"); continue;
         }
-        aliases.set(id, decision.newId);
+        if (!aliases.has(decision.table)) aliases.set(decision.table, new Map());
+        aliases.get(decision.table)!.set(id, decision.newId);
       }
     }
     const incoming = new Map<string, Row[]>(), counters = new Map<string, Row[]>();
@@ -312,7 +337,7 @@ function prepare(options: RecoveryOptions): Prepared {
       }
       for (const original of table.rows) {
         const key = keyOf(table, original), old = other.get(key), identity = rowIdentity(table.name, key);
-        const reidentified = table.keys.length === 1 && aliases.has(String(original[table.keys[0]!]));
+        const reidentified = table.keys.length === 1 && aliases.get(table.name)?.has(String(original[table.keys[0]!]));
         if (old && same(original, old) && !reidentified) {
           plan.counts[table.name]!.equal++;
           if (table.name === "events") plan.eventCursorMap.push({ source: table.cursors.get(key)!, candidate: targetTable.cursors.get(key)! });
@@ -322,11 +347,11 @@ function prepare(options: RecoveryOptions): Prepared {
           plan.conflicts.push({ table: table.name, key, sourceRowSha256: recoveryRowSha256(original), targetRowSha256: recoveryRowSha256(old),
             differentColumns: table.columns.filter(k => !same({ v: original[k]! }, { v: old[k]! })) });
           if (retained.has(identity)) continue;
-          if (!decisions.has(identity) || !aliases.has(String(original[table.keys[0]!]))) {
+          if (!decisions.has(identity) || !aliases.get(table.name)?.has(String(original[table.keys[0]!]))) {
             issue("unresolved-collision", table.name, key, "Different same-key records require an explicit digest-bound decision"); continue;
           }
         }
-        const row = rewrite(original, aliases);
+        const row = rewrite(original, aliases, table);
         if (table.name === "events") {
           const offset = plan.sequenceOffsets[eventScope(row)] ?? 0;
           if (offset && !options.remapHistory) issue("history-policy-required", table.name, key, "Shared sequence streams require archived originals and an explicit normalized transfer policy");
@@ -354,7 +379,7 @@ function prepare(options: RecoveryOptions): Prepared {
     for (const [origin, foreign, normalized] of [[source, target, true], [target, source, false]] as const) {
       for (const [tableName, links] of Object.entries(references)) {
         for (const original of origin.tables.get(tableName)?.rows ?? []) {
-          const row = normalized ? rewrite(original, aliases) : original;
+          const row = normalized ? rewrite(original, aliases, origin.tables.get(tableName)!) : original;
           for (const [column, reference] of Object.entries(links)) {
             const id = original[column];
             if (typeof id !== "string") continue;
@@ -381,7 +406,7 @@ function prepare(options: RecoveryOptions): Prepared {
             const localKeys = normalized ? sourceKeys : targetKeys;
             if (localKeys.get(reference.table)?.has(reference.id)) continue;
             const foreignKeys = normalized ? targetKeys : incomingKeys;
-            const next = normalized ? aliases.get(reference.id) ?? reference.id : reference.id;
+            const next = normalized ? aliasedId(aliases, reference.table, reference.id) : reference.id;
             if (foreignKeys.get(reference.table)?.has(next)) issue("cross-origin-orphan-binding", table.name, keyOf(table, original), `${column} would bind a structural JSON reference to another origin`);
           }
         }
@@ -398,11 +423,47 @@ function prepare(options: RecoveryOptions): Prepared {
     };
     for (const row of combined("events")) raise("event_sequences", "scope_key", eventScope(row), "next_seq", integer(row.repository_sequence));
     const tasks = new Map(combined("tasks").map(r => [r.task_id, r]));
-    for (const row of combined("task_attempts")) {
-      const task = tasks.get(row.task_id);
-      if (task && row.fencing_token !== null) raise("fencing_counters", "repository_id", String(task.repository_id), "next_token", integer(row.fencing_token));
+    const sessions = new Map(combined("workspace_sessions").map(r => [r.workspace_session_id, r]));
+    const attempts = combined("task_attempts"), leases = combined("leases"), claims = combined("resource_claims");
+    const attemptRows = new Map(attempts.map(r => [r.attempt_id, r])), leaseRows = new Map(leases.map(r => [r.lease_id, r]));
+    const byAttempt = new Map<string, Set<string>>(), byLease = new Map<string, Set<string>>();
+    const assign = (map: Map<string, Set<string>>, id: Value | undefined, repository: Value | undefined) => {
+      if (typeof id !== "string" || !id || typeof repository !== "string" || !repository.trim()) return;
+      if (!map.has(id)) map.set(id, new Set());
+      map.get(id)!.add(repository);
+    };
+    const scopesOf = (map: Map<string, Set<string>>, id: Value | undefined) => typeof id === "string" ? map.get(id) ?? new Set<string>() : new Set<string>();
+    // Typed envelope/claim/session witnesses can attribute legacy orphan attempts without inventing a task.
+    for (const row of claims) {
+      const lease = leaseRows.get(row.lease_id), attempt = attemptRows.get(row.attempt_id);
+      if ((lease && lease.attempt_id !== row.attempt_id) || (attempt && attempt.task_id !== row.task_id)) {
+        issue("inconsistent-fence-link", "resource_claims", String(row.resource_claim_id), "Claim, lease and attempt identity witnesses disagree");
+      }
+      assign(byAttempt, row.attempt_id, row.repository_id); assign(byLease, row.lease_id, row.repository_id);
+      if (typeof row.repository_id === "string" && row.repository_id.trim()) raise("fencing_counters", "repository_id", row.repository_id, "next_token", integer(row.fencing_token));
+      else if (integer(row.fencing_token) > 0) issue("unattributed-fence", "resource_claims", String(row.resource_claim_id), "Nonzero fencing witness requires a repository");
     }
-    for (const row of combined("resource_claims")) raise("fencing_counters", "repository_id", String(row.repository_id), "next_token", integer(row.fencing_token));
+    for (const row of combined("events")) assign(byAttempt, row.attempt_id, row.repository_id);
+    for (const row of attempts) {
+      const lease = leaseRows.get(row.lease_id);
+      if (lease && lease.attempt_id !== row.attempt_id) issue("inconsistent-fence-link", "task_attempts", String(row.attempt_id), "Attempt and lease identity witnesses disagree");
+      assign(byAttempt, row.attempt_id, tasks.get(row.task_id)?.repository_id);
+      assign(byAttempt, row.attempt_id, sessions.get(row.workspace_session_id)?.repository_id);
+    }
+    for (const row of attempts) for (const repository of scopesOf(byAttempt, row.attempt_id)) assign(byLease, row.lease_id, repository);
+    const fence = (table: string, id: Value | undefined, token: Value | undefined, scopes: Set<string>) => {
+      if (token === null || token === undefined || integer(token) === 0) return;
+      if (scopes.size !== 1) {
+        issue(scopes.size ? "ambiguous-fence-scope" : "unattributed-fence", table, String(id), "Nonzero fencing witness requires one consistent typed repository scope");
+        return;
+      }
+      raise("fencing_counters", "repository_id", [...scopes][0]!, "next_token", integer(token));
+    };
+    for (const row of attempts) fence("task_attempts", row.attempt_id, row.fencing_token, scopesOf(byAttempt, row.attempt_id));
+    for (const row of leases) {
+      const scopes = new Set([...scopesOf(byAttempt, row.attempt_id), ...scopesOf(byLease, row.lease_id)]);
+      fence("leases", row.lease_id, row.fencing_token, scopes);
+    }
     for (const counter of counters.get("id_counters") ?? []) {
       const prefix = String(counter.prefix) + "_";
       for (const table of source.tables.values()) {
