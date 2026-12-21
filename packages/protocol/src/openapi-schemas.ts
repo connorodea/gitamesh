@@ -25,6 +25,7 @@ import {
   GraphNodeSchema,
   GraphEdgeSchema,
   GraphCheckpointSchema,
+  GraphFreshnessSchema,
 } from "./analytics.js";
 import {
   WebhookSubscriptionSchema,
@@ -89,6 +90,7 @@ export function getProtocolJsonSchemas(): Record<string, Record<string, unknown>
     ["GraphNode", GraphNodeSchema],
     ["GraphEdge", GraphEdgeSchema],
     ["GraphCheckpoint", GraphCheckpointSchema],
+    ["GraphFreshness", GraphFreshnessSchema],
     ["WebhookSubscription", WebhookSubscriptionSchema],
     ["WebhookDelivery", WebhookDeliverySchema],
     ["PushgateConfig", PushgateConfigSchema],

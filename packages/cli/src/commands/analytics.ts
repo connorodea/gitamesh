@@ -1,4 +1,5 @@
 import { Command } from "commander";
+import { GraphFreshnessSchema } from "@gitamesh/protocol";
 
 import { resolveBody } from "../body.js";
 import { createClient } from "../context.js";
@@ -17,22 +18,15 @@ export function registerAnalyticsCommands(program: Command, deps: CliDeps): void
     .action(async (options: { json: boolean }) => {
       const { client } = await createClient(deps);
       const result = (await client.getAnalyticsFreshness()) as {
-        freshness: {
-          projector_id: string;
-          projection_version: number;
-          last_applied_cursor: number;
-          latest_source_cursor: number;
-          lag_events: number;
-          is_current: boolean;
-        };
+        freshness: unknown;
       };
+      const f = GraphFreshnessSchema.parse(result.freshness);
       if (options.json) {
         printJson(deps.sink, result);
       } else {
-        const f = result.freshness;
-        deps.sink.log(
-          `${f.projector_id} v${f.projection_version}: cursor=${f.last_applied_cursor}/${f.latest_source_cursor} lag=${f.lag_events} current=${f.is_current}`,
-        );
+        deps.sink.log(f.metadata_visibility === "redacted"
+          ? `${f.projector_id} v${f.projection_version}: global metadata is restricted.`
+          : `${f.projector_id} v${f.projection_version}: cursor=${f.last_applied_cursor}/${f.latest_source_cursor} lag=${f.lag_events} current=${f.is_current}`);
       }
     });
 
@@ -45,12 +39,15 @@ export function registerAnalyticsCommands(program: Command, deps: CliDeps): void
       const { client } = await createClient(deps);
       const result = (await client.projectAnalyticsGraph({ rebuild: options.rebuild })) as {
         projector_id: string;
-        last_applied_cursor: number;
-        nodes_upserted: number;
-        edges_upserted: number;
+        metadata_visibility?: "global" | "redacted";
+        last_applied_cursor: number | null;
+        nodes_upserted: number | null;
+        edges_upserted: number | null;
       };
       if (options.json) {
         printJson(deps.sink, result);
+      } else if (result.metadata_visibility === "redacted") {
+        deps.sink.log("Projection complete. Global metadata is restricted.");
       } else {
         deps.sink.log(
           `Projected ${result.nodes_upserted} node(s) and ${result.edges_upserted} edge(s) up to cursor ${result.last_applied_cursor}.`,

@@ -89,7 +89,10 @@ export function registerAnalyticsRoutes(
 
   app.post(
     "/v1/analytics/project",
-    { preHandler: requireScope(storage, "task:create", { rateLimiter, additionalAcceptedScopes: ["repository:write", "trace:write"] }) },
+    {
+      config: { autoTenantNamespace: false },
+      preHandler: requireScope(storage, "task:create", { rateLimiter, additionalAcceptedScopes: ["repository:write", "trace:write"] }),
+    },
     async (request, reply) => {
       const parsed = ProjectBody.safeParse(request.body ?? {});
       if (!parsed.success) return sendInvalidRequest(reply, parsed.error);
