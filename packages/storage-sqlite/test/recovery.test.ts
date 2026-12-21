@@ -517,3 +517,22 @@ describe("plaintext attempt error history", () => {
     expect(attempt.task_id).toBe("recovered_task_shared"); expect(attempt.error).toBe(error);
   });
 });
+
+describe("derived graph preservation during identity normalization", () => {
+  it("retains original projection references for mandatory existing-projector rebuild", async () => {
+    const f = fixture();
+    for (const path of [f.source, f.target]) sql(path, db => db.exec("CREATE TABLE graph_nodes (node_id TEXT PRIMARY KEY, label TEXT NOT NULL, source_id TEXT NOT NULL, properties TEXT NOT NULL); CREATE TABLE graph_edges (edge_id TEXT PRIMARY KEY, source_ref TEXT NOT NULL, properties TEXT NOT NULL); CREATE TABLE graph_checkpoints (projector_id TEXT PRIMARY KEY, projection_version INTEGER NOT NULL, last_applied_cursor INTEGER NOT NULL, updated_at TEXT NOT NULL)"));
+    add(f.source, "tasks", { task_id: "shared", title: "Source", status: "completed" }); add(f.target, "tasks", { task_id: "shared", title: "Target", status: "completed" });
+    add(f.source, "graph_nodes", { node_id: "old_projection_node", label: "Task", source_id: "shared", properties: '{"task_id":"shared"}' });
+    add(f.source, "graph_edges", { edge_id: "old_projection_edge", source_ref: "shared", properties: '{"task_id":"shared"}' });
+    add(f.source, "graph_checkpoints", { projector_id: "existing_projector", projection_version: 7n, last_applied_cursor: 22n });
+    f.options.decisions = [conflictDecision(f.options, "tasks", "recovered_task_shared")];
+    const originals = { nodes: rows(f.source, "graph_nodes"), edges: rows(f.source, "graph_edges") };
+    expect(inspectRecovery({ ...f.options, rebuildProjections: false }).issues.map(i => i.code)).toContain("projection-policy-required");
+    const result = await f.stage(); expect(result.requiresProjectionRebuild).toBe(true); expect(result.activationReady).toBe(false);
+    expect(rows(f.candidate, "graph_nodes")).toEqual(originals.nodes); expect(rows(f.candidate, "graph_edges")).toEqual(originals.edges);
+    expect(rows(f.candidate, "tasks").find(r => r.task_id === "recovered_task_shared")!.title).toBe("Source");
+    expect(rows(f.candidate, "tasks").find(r => r.task_id === "shared")!.title).toBe("Target");
+    expect(rows(f.candidate, "graph_checkpoints")[0]!.last_applied_cursor).toBe(0n);
+  });
+});

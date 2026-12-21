@@ -130,12 +130,14 @@ function rewrittenJson(v: unknown, field: string, aliases: Aliases, inherited?: 
   return v;
 }
 function rewrite(r: Row, aliases: Aliases, table: Table): Row {
+  // Derived graph rows are retained history, not a second graph normalizer. Rebuild is mandatory.
+  if (table.name.startsWith("graph_")) return { ...r };
   return Object.fromEntries(Object.entries(r).map(([k, v]) => {
     if (typeof v !== "string") return [k, v];
     if (!jsonColumns.has(k)) {
       const reference = table.keys.includes(k) ? table.name : ownReference(references[table.name] ?? {}, k) ?? referenceType(k);
       if (reference) return [k, aliasedId(aliases, reference, v)];
-      if (identifier(k) && hasAliasId(aliases, v)) throw new Error("Ambiguous scalar identity; an entity type is required");
+      if (identifier(k) && hasAliasId(aliases, v)) throw new Error(`Ambiguous scalar identity in ${table.name}.${k}; an entity type is required`);
       return [k, v];
     }
     let parsed: unknown;
@@ -395,7 +397,7 @@ function prepare(options: RecoveryOptions): Prepared {
           }
         }
       }
-      for (const table of origin.tables.values()) for (const original of table.rows) {
+      for (const table of [...origin.tables.values()].filter(t => !t.name.startsWith("graph_"))) for (const original of table.rows) {
         for (const column of jsonColumns) {
           const value = original[column];
           if (typeof value !== "string") continue;
