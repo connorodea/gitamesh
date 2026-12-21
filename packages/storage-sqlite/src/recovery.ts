@@ -231,6 +231,12 @@ function structuredReferences(value: unknown, field: string): Array<{ table: str
 }
 
 interface Prepared { plan: RecoveryPlan; source: Snapshot; target: Snapshot; incoming: Map<string, Row[]>; counters: Map<string, Row[]>; eventCursorsById: Map<string, number> }
+function potentiallyActive(table: string, row: Row): boolean {
+  return table === "task_attempts" ? ["created", "leased", "running"].includes(String(row.status))
+    : table === "leases" ? row.status === "active"
+    : table === "resource_claims" ? integer(row.released) === 0 : false;
+}
+
 function prepare(options: RecoveryOptions): Prepared {
   const source = snapshot(options.source);
   let target: Snapshot;
@@ -247,8 +253,10 @@ function prepare(options: RecoveryOptions): Prepared {
       counts: {}, conflicts: [], issues: [], sequenceOffsets: {}, eventCursorMap: [], transformations: [],
       decisions: structuredClone(options.decisions ?? []), counterHighWater: {}, requiresProjectionRebuild: false, activationReady: false };
     const issue = (code: string, table: string, key: string, detail: string) => plan.issues.push({ code, table, key, detail });
-    if ((target.tables.get("task_attempts")?.rows ?? []).some(r => ["created", "leased", "running"].includes(String(r.status)))) {
-      issue("target-active-attempts", "task_attempts", "", "This bounded recovery requires a target with no potentially active attempts");
+    for (const [table, code] of [["task_attempts", "target-active-attempts"], ["leases", "target-active-leases"], ["resource_claims", "target-active-claims"]] as const) {
+      if ((target.tables.get(table)?.rows ?? []).some(row => potentiallyActive(table, row))) {
+        issue(code, table, "", "This bounded recovery requires a target with no potentially active attempts, leases or resource claims");
+      }
     }
     const decisions = new Map<string, RecoveryDecision>();
     const aliases: Aliases = new Map();
@@ -365,10 +373,7 @@ function prepare(options: RecoveryOptions): Prepared {
         if (table.name === "graph_checkpoints" && options.rebuildProjections) row.last_applied_cursor = 0n;
         if (other.has(keyOf(table, row))) { issue("transformed-collision", table.name, key, "Transformed row would overwrite target"); continue; }
         if (!same(original, row)) plan.transformations.push({ table: table.name, key, sourceRowSha256: recoveryRowSha256(original), candidateRowSha256: recoveryRowSha256(row) });
-        const potentiallyActive = table.name === "task_attempts" ? ["created", "leased", "running"].includes(String(original.status))
-          : table.name === "leases" ? original.status === "active"
-          : table.name === "resource_claims" ? integer(original.released) === 0 : false;
-        if (potentiallyActive && !same(original, row)) {
+        if (potentiallyActive(table.name, original) && !same(original, row)) {
           issue("claim-identity-change", table.name, key, "Potentially active attempt, lease and resource-claim records must remain byte-identical");
         }
         out.push(row); plan.counts[table.name]!.inserted++;

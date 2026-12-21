@@ -536,3 +536,23 @@ describe("derived graph preservation during identity normalization", () => {
     expect(rows(f.candidate, "graph_checkpoints")[0]!.last_applied_cursor).toBe(0n);
   });
 });
+
+
+describe("target authority independent of attempt status", () => {
+  it.each([
+    ["leases", "2099-01-01T00:00:00Z"], ["leases", time],
+    ["resource_claims", "2099-01-01T00:00:00Z"], ["resource_claims", time],
+  ])("refuses unreleased target %s even with terminal attempt and expiry %s", async (table, expiresAt) => {
+    const f = fixture();
+    add(f.target, "tasks", { task_id: "target_task", status: "completed" });
+    add(f.target, "task_attempts", { attempt_id: "target_attempt", task_id: "target_task", agent_id: "agent", workspace_session_id: "legacy_missing", attempt_number: 1n, status: "completed", lease_id: "target_lease", fencing_token: 50n, expires_at: expiresAt!, completed_at: time });
+    add(f.target, "leases", { lease_id: "target_lease", owner_agent_id: "agent", attempt_id: "target_attempt", status: table === "leases" ? "active" : "released", fencing_token: 50n, expires_at: expiresAt!, released_at: table === "leases" ? null : time });
+    if (table === "resource_claims") add(f.target, "resource_claims", { resource_claim_id: "target_claim", task_id: "target_task", attempt_id: "target_attempt", resource_type: "path", resource_key: "synthetic/owned.ts", mode: "write", lease_id: "target_lease", fencing_token: 50n, expires_at: expiresAt!, released: 0n });
+    const before = [digest(f.source), digest(f.target)];
+    const code = table === "leases" ? "target-active-leases" : "target-active-claims";
+    expect(inspectRecovery(f.options).issues.map(i => i.code)).toContain(code);
+    await expect(f.stage()).rejects.toThrow(code);
+    expect([digest(f.source), digest(f.target)]).toEqual(before);
+    expect(existsSync(f.candidate)).toBe(false); expect(existsSync(f.candidate + ".recovery-manifest.json")).toBe(false);
+  });
+});
