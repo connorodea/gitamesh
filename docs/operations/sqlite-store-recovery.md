@@ -30,6 +30,8 @@ Aliases apply to declared scalar identity fields and structural JSON identity va
 
 The selected target's event rowids and rows remain unchanged. Incoming events retain source order and gaps beyond the target cursor high water. The plan records source-to-candidate cursors. Shared repository/global sequence streams require `remapHistory: true`; source sequences receive an explicit target high-water offset. This is a provenance-linked normalized transfer, not a claim that the original source ledger was modified or that two colliding stream positions were identical.
 
+Event sequence scopes match the existing SQLite adapter: a repository ID for repository events, or `ns:<namespace_id>` for events without a repository. Each namespace receives its own offset and counter high water, so the adapter's next append continues above the imported events.
+
 Counter high waters account for imported sequence and fencing witnesses and generated-ID prefixes. Existing active fencing values, attempts, errors and expiry history are preserved. The helper does not sweep, fail, retry, requeue or renew an attempt. This bounded recovery requires a target with no potentially active attempts; it does not resolve competing active authorities automatically.
 
 Graph data is derived. Nonconflicting graph rows are retained, but an explicit `rebuildProjections: true` policy is required and checkpoints are reset to zero in the candidate. `requiresProjectionRebuild` remains true. Copying rows does not prove reconstruction. Before activation, use the existing graph projector to prove reconstruction and cursor behavior on synthetic fixtures and complete the operational projection rebuild under the accepted maintenance procedure. Unknown graph conflicts are not silently overwritten.

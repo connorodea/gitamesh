@@ -290,9 +290,37 @@ describe("offline snapshot recovery", () => {
     add(f.target, "events", { event_id: "event_global", repository_id: null, repository_sequence: 40n });
     add(f.source, "events", { event_id: "event_source_repo", repository_sequence: 2n });
     add(f.source, "events", { event_id: "event_source_global", repository_id: null, repository_sequence: 3n });
-    const result = await f.stage(); expect(result.sequenceOffsets).toEqual({ repo: 20, __global__: 40 });
+    const result = await f.stage(); expect(result.sequenceOffsets).toEqual({ repo: 20, "ns:tenant-synthetic": 40 });
     const values = rows(f.candidate, "events"); expect(values.find(r => r.event_id === "event_source_repo")!.repository_sequence).toBe(22n);
     expect(values.find(r => r.event_id === "event_source_global")!.repository_sequence).toBe(43n);
+  });
+
+  it("continues each real adapter namespace stream above all staged events", async () => {
+    const f = fixture();
+    add(f.target, "events", { event_id: "event_target_a", repository_id: null, namespace_id: "tenant-a", repository_sequence: 4n });
+    add(f.target, "events", { event_id: "event_target_b", repository_id: null, namespace_id: "tenant-b", repository_sequence: 9n });
+    add(f.target, "event_sequences", { scope_key: "ns:tenant-a", next_seq: 6n });
+    add(f.target, "event_sequences", { scope_key: "ns:tenant-b", next_seq: 12n });
+    add(f.source, "events", { event_id: "event_source_a", repository_id: null, namespace_id: "tenant-a", repository_sequence: 2n });
+    add(f.source, "events", { event_id: "event_source_b", repository_id: null, namespace_id: "tenant-b", repository_sequence: 3n });
+    add(f.source, "event_sequences", { scope_key: "ns:tenant-a", next_seq: 2n });
+    add(f.source, "event_sequences", { scope_key: "ns:tenant-b", next_seq: 3n });
+    const result = await f.stage();
+    expect(result.sequenceOffsets).toEqual({ "ns:tenant-a": 6, "ns:tenant-b": 12 });
+    const values = rows(f.candidate, "events");
+    expect(values.find(r => r.event_id === "event_source_a")!.repository_sequence).toBe(8n);
+    expect(values.find(r => r.event_id === "event_source_b")!.repository_sequence).toBe(15n);
+    const storage = createFileSqliteStorage(f.candidate);
+    try {
+      const append = (namespace_id: string) => storage.appendEvent({
+        schema_version: 1, event_type: "synthetic", occurred_at: time, namespace_id,
+        repository_id: null, workflow_id: null, task_id: null, attempt_id: null,
+        agent_id: null, workspace_session_id: null, correlation_id: null, causation_id: null,
+        idempotency_key: null, payload: {}, metadata: {},
+      });
+      expect(append("tenant-a").repository_sequence).toBe(9);
+      expect(append("tenant-b").repository_sequence).toBe(16);
+    } finally { storage.close(); }
   });
 
   it("refuses a target with any potentially active attempt", () => {

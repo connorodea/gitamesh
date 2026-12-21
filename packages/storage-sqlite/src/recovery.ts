@@ -75,6 +75,8 @@ const keyOf = (t: Table, r: Row) => stable(t.keys.map(k => r[k]));
 const index = (t: Table) => new Map(t.rows.map(r => [keyOf(t, r), r]));
 const same = (a: Row, b: Row) => recoveryRowSha256(a) === recoveryRowSha256(b);
 const rowIdentity = (table: string, key: string) => stable([table, key]);
+// Match SqliteStorageAdapter.appendEvent exactly: global streams belong to namespaces.
+const eventScope = (row: Row) => String(row.repository_id ?? `ns:${row.namespace_id}`);
 const jsonColumns = new Set(["metadata", "payload", "properties", "dependencies", "changes", "result_json", "error"]);
 const coordinatorTables = new Set([
   "repositories", "worktrees", "agents", "workspace_sessions", "workflows", "tasks", "task_attempts",
@@ -277,11 +279,11 @@ function prepare(options: RecoveryOptions): Prepared {
     const targetSequences = new Map<string, number>();
     for (const r of target.tables.get("event_sequences")?.rows ?? []) targetSequences.set(String(r.scope_key), integer(r.next_seq));
     for (const r of targetEvents?.rows ?? []) {
-      const scope = String(r.repository_id ?? "__global__");
+      const scope = eventScope(r);
       targetSequences.set(scope, Math.max(targetSequences.get(scope) ?? 0, integer(r.repository_sequence)));
     }
     for (const r of source.tables.get("events")?.rows ?? []) {
-      const scope = String(r.repository_id ?? "__global__");
+      const scope = eventScope(r);
       plan.sequenceOffsets[scope] = targetSequences.get(scope) ?? 0;
     }
     for (const table of source.tables.values()) {
@@ -326,7 +328,7 @@ function prepare(options: RecoveryOptions): Prepared {
         }
         const row = rewrite(original, aliases);
         if (table.name === "events") {
-          const offset = plan.sequenceOffsets[String(row.repository_id ?? "__global__")] ?? 0;
+          const offset = plan.sequenceOffsets[eventScope(row)] ?? 0;
           if (offset && !options.remapHistory) issue("history-policy-required", table.name, key, "Shared sequence streams require archived originals and an explicit normalized transfer policy");
           row.repository_sequence = BigInt(plus(integer(row.repository_sequence), offset));
           const cursor = plus(targetCursorMax, table.cursors.get(key)!);
@@ -394,7 +396,7 @@ function prepare(options: RecoveryOptions): Prepared {
       if (row) row[valueColumn] = BigInt(Math.max(integer(row[valueColumn]), value));
       else list.push({ [keyColumn]: key, [valueColumn]: BigInt(value) });
     };
-    for (const row of combined("events")) raise("event_sequences", "scope_key", String(row.repository_id ?? "__global__"), "next_seq", integer(row.repository_sequence));
+    for (const row of combined("events")) raise("event_sequences", "scope_key", eventScope(row), "next_seq", integer(row.repository_sequence));
     const tasks = new Map(combined("tasks").map(r => [r.task_id, r]));
     for (const row of combined("task_attempts")) {
       const task = tasks.get(row.task_id);
