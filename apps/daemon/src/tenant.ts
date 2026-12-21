@@ -1,5 +1,5 @@
 import type { FastifyRequest } from "fastify";
-import { GitameshError } from "@gitamesh/protocol";
+import { GitameshError, GraphFreshnessSchema, type GraphFreshness } from "@gitamesh/protocol";
 import type { StorageAdapter } from "@gitamesh/core";
 
 const PROBLEM_BASE = "https://gitamesh.dev/problems";
@@ -280,6 +280,36 @@ export function filterPayloadForTenant(
     if (Array.isArray(out[key])) {
       out[key] = (out[key] as unknown[]).filter(itemNsAllowed);
     }
+  }
+  const route = request.routeOptions.url ?? request.url.split("?")[0] ?? "";
+  if (route.startsWith("/v1/analytics/") && "freshness" in out) {
+    // The projector is shared. Its cursors, lag, timestamps and rebuild counts
+    // reveal activity outside a scoped caller's authorized repositories.
+    // Allowlist the response rather than spreading future global metadata.
+    const freshness = GraphFreshnessSchema.parse(out.freshness);
+    const redacted: GraphFreshness = {
+      projector_id: freshness.projector_id,
+      projection_version: freshness.projection_version,
+      metadata_visibility: "redacted",
+      last_applied_cursor: null,
+      latest_source_cursor: null,
+      lag_events: null,
+      is_current: null,
+      updated_at: null,
+    };
+    if (request.method === "POST" && route === "/v1/analytics/project") {
+      return {
+        projector_id: freshness.projector_id,
+        projection_version: freshness.projection_version,
+        metadata_visibility: "redacted",
+        previous_cursor: null,
+        last_applied_cursor: null,
+        nodes_upserted: null,
+        edges_upserted: null,
+        freshness: redacted,
+      };
+    }
+    out.freshness = redacted;
   }
   return out;
 }

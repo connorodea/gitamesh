@@ -68,13 +68,32 @@ export const GraphCheckpointSchema = z.object({
 });
 export type GraphCheckpoint = z.infer<typeof GraphCheckpointSchema>;
 
-export const GraphFreshnessSchema = z.object({
+/** Existing global projector metadata, available to unrestricted callers. */
+export const UnrestrictedGraphFreshnessSchema = z.object({
   projector_id: z.string(),
   projection_version: z.number().int().positive(),
+  metadata_visibility: z.literal("global").optional(),
   last_applied_cursor: z.number().int().nonnegative(),
   latest_source_cursor: z.number().int().nonnegative(),
   lag_events: z.number().int().nonnegative(),
   is_current: z.boolean(),
   updated_at: z.string().datetime().nullable(),
 });
+
+/** Null means withheld, not zero lag or a current namespace-local projection. */
+export const RedactedGraphFreshnessSchema = z.object({
+  projector_id: z.string(),
+  projection_version: z.number().int().positive(),
+  metadata_visibility: z.literal("redacted"),
+  last_applied_cursor: z.null(),
+  latest_source_cursor: z.null(),
+  lag_events: z.null(),
+  is_current: z.null(),
+  updated_at: z.null(),
+}).strict();
+
+export const GraphFreshnessSchema = z.union([
+  UnrestrictedGraphFreshnessSchema,
+  RedactedGraphFreshnessSchema,
+]);
 export type GraphFreshness = z.infer<typeof GraphFreshnessSchema>;
